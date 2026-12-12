@@ -1,4 +1,3 @@
-import { Tool, Toolkit } from "@effect/ai"
 import {
   type AddMovie,
   Language,
@@ -15,7 +14,9 @@ import {
   RootFolder,
   SystemStatus,
 } from "@trugamr/radarr/effect"
-import { Context, Effect, Encoding, Order, Predicate, Schema } from "effect"
+import { Context, Effect, Order, Predicate, Schema, Struct } from "effect"
+import { Tool, Toolkit } from "effect/ai"
+import * as Base64Url from "effect/encoding/Base64Url"
 
 /** Tool-call failure shape returned to the model when a Radarr call fails. */
 const ToolError = Schema.Struct({
@@ -75,10 +76,10 @@ const deleteHints = hints({ readonly: false, destructive: true, openWorld: false
 // the inputSchema free of `anyOf`.
 const DEFAULT_PAGE_SIZE = 20
 const MAX_PAGE_SIZE = 100
-const SortOrder = Schema.Literal("asc", "desc")
+const SortOrder = Schema.Literals(["asc", "desc"])
 
 /** Equality + set membership operators over a value type. */
-const EqualityOperators = <A, I>(s: Schema.Schema<A, I>) =>
+const EqualityOperators = <S extends Schema.Constraint>(s: S) =>
   Schema.Struct({
     eq: Schema.optional(s),
     ne: Schema.optional(s),
@@ -86,7 +87,7 @@ const EqualityOperators = <A, I>(s: Schema.Schema<A, I>) =>
     nin: Schema.optional(Schema.Array(s)),
   })
 /** Ordered operators = equality/set + range comparisons (numbers, ISO-date strings). */
-const OrderedOperators = <A, I>(s: Schema.Schema<A, I>) =>
+const OrderedOperators = <S extends Schema.Constraint>(s: S) =>
   Schema.Struct({
     eq: Schema.optional(s),
     ne: Schema.optional(s),
@@ -110,8 +111,12 @@ const BooleanOperator = Schema.Struct({ eq: Schema.optional(Schema.Boolean) })
 
 // Operator-object value types are derived from the schema builders, so the matchers
 // can't drift from the schemas they validate against.
-type EqualityOperatorsValue<A> = Schema.Schema.Type<ReturnType<typeof EqualityOperators<A, A>>>
-type OrderedOperatorsValue<A> = Schema.Schema.Type<ReturnType<typeof OrderedOperators<A, A>>>
+type EqualityOperatorsValue<A> = Schema.Schema.Type<
+  ReturnType<typeof EqualityOperators<Schema.Codec<A>>>
+>
+type OrderedOperatorsValue<A> = Schema.Schema.Type<
+  ReturnType<typeof OrderedOperators<Schema.Codec<A>>>
+>
 export type TextOperatorsValue = Schema.Schema.Type<typeof TextOperators>
 type BooleanOperatorValue = Schema.Schema.Type<typeof BooleanOperator>
 
@@ -129,7 +134,7 @@ const matchOrdered = <T extends string | number>(
   operators?: OrderedOperatorsValue<T>,
 ) =>
   !operators ||
-  (Predicate.isNotNullable(value) &&
+  (Predicate.isNotNullish(value) &&
     matchEquality(value, operators) &&
     (Predicate.isUndefined(operators.gte) || value >= operators.gte) &&
     (Predicate.isUndefined(operators.lte) || value <= operators.lte) &&
@@ -183,7 +188,7 @@ const PageInput = Schema.Struct({
 type PageInputValue = Schema.Schema.Type<typeof PageInput>
 
 /** Result envelope, MCP cursor style: `nextCursor` is absent on the last page. */
-const CursorPage = <A, I>(item: Schema.Schema<A, I>) =>
+const CursorPage = <S extends Schema.Constraint>(item: S) =>
   Schema.Struct({
     items: Schema.Array(item),
     nextCursor: Schema.optional(Schema.String),
@@ -191,19 +196,21 @@ const CursorPage = <A, I>(item: Schema.Schema<A, I>) =>
   })
 
 /** Plain list envelope for small, unpaged results — `{ items }`; MCP rejects a bare array. */
-const ListResult = <A, I>(item: Schema.Schema<A, I>) => Schema.Struct({ items: Schema.Array(item) })
+const ListResult = <S extends Schema.Constraint>(item: S) =>
+  Schema.Struct({ items: Schema.Array(item) })
 
 // The opaque cursor is a base64url-encoded `{ offset }` JSON object. Clients must
 // treat it as opaque; the offset is meaningful only against the same filter+sort,
 // and a default sort keeps it stable across calls.
-const Cursor = Schema.parseJson(Schema.Struct({ offset: Schema.NonNegativeInt }))
-const encodeCursor = (offset: number) =>
-  Encoding.encodeBase64Url(Schema.encodeSync(Cursor)({ offset }))
+const Cursor = Schema.fromJsonString(
+  Schema.Struct({ offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+)
+const encodeCursor = (offset: number) => Base64Url.encode(Schema.encodeSync(Cursor)({ offset }))
 /** Decode a cursor to its offset; an invalid cursor fails as a tool error. */
 const decodeCursor = (cursor?: string): Effect.Effect<number, { _tag: string; message: string }> =>
   Predicate.isNotUndefined(cursor)
-    ? Encoding.decodeBase64UrlString(cursor).pipe(
-        Effect.flatMap(Schema.decode(Cursor)),
+    ? Effect.fromResult(Base64Url.decodeString(cursor)).pipe(
+        Effect.flatMap(Schema.decodeEffect(Cursor)),
         Effect.map((decoded) => decoded.offset),
         Effect.mapError(() => ({
           _tag: "InvalidCursor",
@@ -236,20 +243,22 @@ const pageByCursor = <A, B>(
 // Lean list projection: drop the heavy/low-signal fields (overview, sortTitle,
 // titleSlug, certification, tags, runtime, …) and keep what identifies and
 // ranks a movie. Derived from the SDK `Movie` so field types track the source.
-const MovieSummary = Movie.pick(
-  "id",
-  "title",
-  "year",
-  "status",
-  "monitored",
-  "tmdbId",
-  "imdbId",
-  "qualityProfileId",
-  "hasFile",
-  "studio",
-  "genres",
-  "path",
-  "sizeOnDisk",
+const MovieSummary = Movie.mapFields(
+  Struct.pick([
+    "id",
+    "title",
+    "year",
+    "status",
+    "monitored",
+    "tmdbId",
+    "imdbId",
+    "qualityProfileId",
+    "hasFile",
+    "studio",
+    "genres",
+    "path",
+    "sizeOnDisk",
+  ]),
 )
 type MovieSummary = Schema.Schema.Type<typeof MovieSummary>
 
@@ -270,46 +279,46 @@ const toMovieSummary = (m: Movie): MovieSummary => ({
 })
 
 const movieOrders: Record<"title" | "year" | "added", Order.Order<Movie>> = {
-  title: Order.mapInput(Order.string, (m: Movie) => m.title.toLowerCase()),
-  year: Order.mapInput(Order.number, (m: Movie) => m.year),
-  added: Order.mapInput(Order.string, (m: Movie) => m.added), // ISO 8601 sorts chronologically
+  title: Order.mapInput(Order.String, (m: Movie) => m.title.toLowerCase()),
+  year: Order.mapInput(Order.Number, (m: Movie) => m.year),
+  added: Order.mapInput(Order.String, (m: Movie) => m.added), // ISO 8601 sorts chronologically
 }
 
 const MovieFilter = Schema.Struct({
   title: Schema.optional(
-    TextOperators.annotations({ description: "Match the movie title (text operators)." }),
+    TextOperators.annotate({ description: "Match the movie title (text operators)." }),
   ),
   status: Schema.optional(
-    EqualityOperators(Schema.String).annotations({
+    EqualityOperators(Schema.String).annotate({
       description: "announced | inCinemas | released | deleted",
     }),
   ),
   monitored: Schema.optional(
-    BooleanOperator.annotations({ description: "Whether the movie is monitored." }),
+    BooleanOperator.annotate({ description: "Whether the movie is monitored." }),
   ),
   hasFile: Schema.optional(
-    BooleanOperator.annotations({ description: "Whether a movie file is present." }),
+    BooleanOperator.annotate({ description: "Whether a movie file is present." }),
   ),
   qualityProfileId: Schema.optional(
-    EqualityOperators(Schema.Number).annotations({ description: "Quality profile id." }),
+    EqualityOperators(Schema.Number).annotate({ description: "Quality profile id." }),
   ),
   studio: Schema.optional(
-    TextOperators.annotations({ description: "Match the studio (text operators)." }),
+    TextOperators.annotate({ description: "Match the studio (text operators)." }),
   ),
   genres: Schema.optional(
-    TextOperators.annotations({
+    TextOperators.annotate({
       description:
         "Match genres (set semantics), e.g. contains 'drama', in ['Drama'], nin ['Anime'].",
     }),
   ),
   year: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({ description: "Release year (range ops)." }),
+    OrderedOperators(Schema.Number).annotate({ description: "Release year (range ops)." }),
   ),
 })
 type MovieFilterValue = Schema.Schema.Type<typeof MovieFilter>
 const MovieSort = Schema.Array(
   Schema.Struct({
-    field: Schema.Literal("title", "year", "added"),
+    field: Schema.Literals(["title", "year", "added"]),
     order: Schema.optional(SortOrder),
   }),
 )
@@ -328,7 +337,7 @@ const matchesMovie = (m: Movie, f: MovieFilterValue = {}) =>
 const movieOrder = (sort: MovieSortValue = []) =>
   Order.combineAll(
     (sort.length ? sort : [{ field: "title" as const }]).map((s) =>
-      s.order === "desc" ? Order.reverse(movieOrders[s.field]) : movieOrders[s.field],
+      s.order === "desc" ? Order.flip(movieOrders[s.field]) : movieOrders[s.field],
     ),
   )
 
@@ -339,17 +348,19 @@ const movieOrder = (sort: MovieSortValue = []) =>
 // inCinemas) and `runtime` inform the add decision and disambiguate same-title hits.
 // `id` is present only for a movie already in the library (its library id); a missing
 // id marks a candidate not added yet.
-const MovieLookupSummary = MovieLookup.pick(
-  "id",
-  "tmdbId",
-  "title",
-  "year",
-  "status",
-  "runtime",
-  "overview",
-  "imdbId",
-  "studio",
-  "genres",
+const MovieLookupSummary = MovieLookup.mapFields(
+  Struct.pick([
+    "id",
+    "tmdbId",
+    "title",
+    "year",
+    "status",
+    "runtime",
+    "overview",
+    "imdbId",
+    "studio",
+    "genres",
+  ]),
 )
 type MovieLookupSummary = Schema.Schema.Type<typeof MovieLookupSummary>
 
@@ -368,7 +379,7 @@ const toMovieLookupSummary = (m: MovieLookup): MovieLookupSummary => ({
 
 // Just id + name — enough to pick a profile for an add. The quality list it allows is
 // dropped; codec (HEVC/x265) isn't a profile concept, so the name carries the signal.
-const QualityProfileSummary = QualityProfile.pick("id", "name")
+const QualityProfileSummary = QualityProfile.mapFields(Struct.pick(["id", "name"]))
 type QualityProfileSummary = Schema.Schema.Type<typeof QualityProfileSummary>
 
 const toQualityProfileSummary = (p: QualityProfile): QualityProfileSummary => ({
@@ -388,54 +399,54 @@ const releaseOrders: Record<
   "seeders" | "size" | "age" | "customFormatScore" | "resolution",
   Order.Order<Release>
 > = {
-  seeders: Order.mapInput(Order.number, (r: Release) => r.seeders ?? 0),
-  size: Order.mapInput(Order.number, (r: Release) => r.size ?? 0),
-  age: Order.mapInput(Order.number, (r: Release) => r.age ?? 0),
-  customFormatScore: Order.mapInput(Order.number, (r: Release) => r.customFormatScore ?? 0),
-  resolution: Order.mapInput(Order.number, (r: Release) => resolutionOf(r) ?? 0),
+  seeders: Order.mapInput(Order.Number, (r: Release) => r.seeders ?? 0),
+  size: Order.mapInput(Order.Number, (r: Release) => r.size ?? 0),
+  age: Order.mapInput(Order.Number, (r: Release) => r.age ?? 0),
+  customFormatScore: Order.mapInput(Order.Number, (r: Release) => r.customFormatScore ?? 0),
+  resolution: Order.mapInput(Order.Number, (r: Release) => resolutionOf(r) ?? 0),
 }
 
 const ReleaseFilter = Schema.Struct({
   title: Schema.optional(
-    TextOperators.annotations({
+    TextOperators.annotate({
       description: "Match the release title — codec lives here, e.g. contains 'hevc' or 'x265'.",
     }),
   ),
   protocol: Schema.optional(
-    EqualityOperators(Schema.String).annotations({ description: "torrent | usenet" }),
+    EqualityOperators(Schema.String).annotate({ description: "torrent | usenet" }),
   ),
   resolution: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({
+    OrderedOperators(Schema.Number).annotate({
       description: "Vertical resolution, e.g. 1080 (range ops).",
     }),
   ),
   quality: Schema.optional(
-    TextOperators.annotations({
+    TextOperators.annotate({
       description: "Match the quality name, e.g. 'Bluray-1080p' (text operators).",
     }),
   ),
   indexer: Schema.optional(
-    TextOperators.annotations({ description: "Match the indexer name (text operators)." }),
+    TextOperators.annotate({ description: "Match the indexer name (text operators)." }),
   ),
   releaseGroup: Schema.optional(
-    TextOperators.annotations({ description: "Match the release group (text operators)." }),
+    TextOperators.annotate({ description: "Match the release group (text operators)." }),
   ),
   seeders: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({ description: "Torrent seeders (range ops)." }),
+    OrderedOperators(Schema.Number).annotate({ description: "Torrent seeders (range ops)." }),
   ),
   size: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({ description: "Size in bytes (range ops)." }),
+    OrderedOperators(Schema.Number).annotate({ description: "Size in bytes (range ops)." }),
   ),
   age: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({ description: "Age in days (range ops)." }),
+    OrderedOperators(Schema.Number).annotate({ description: "Age in days (range ops)." }),
   ),
   customFormatScore: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({
+    OrderedOperators(Schema.Number).annotate({
       description: "Custom-format score (range ops).",
     }),
   ),
   approved: Schema.optional(
-    BooleanOperator.annotations({
+    BooleanOperator.annotate({
       description: "Whether Radarr approved the release (passed its filters).",
     }),
   ),
@@ -443,7 +454,7 @@ const ReleaseFilter = Schema.Struct({
 type ReleaseFilterValue = Schema.Schema.Type<typeof ReleaseFilter>
 const ReleaseSort = Schema.Array(
   Schema.Struct({
-    field: Schema.Literal("seeders", "size", "age", "customFormatScore", "resolution"),
+    field: Schema.Literals(["seeders", "size", "age", "customFormatScore", "resolution"]),
     order: Schema.optional(SortOrder),
   }),
 )
@@ -465,56 +476,56 @@ const matchesRelease = (r: Release, f: ReleaseFilterValue = {}) =>
 const releaseOrder = (sort: ReleaseSortValue) =>
   Order.combineAll(
     sort.map((s) =>
-      s.order === "asc" ? releaseOrders[s.field] : Order.reverse(releaseOrders[s.field]),
+      s.order === "asc" ? releaseOrders[s.field] : Order.flip(releaseOrders[s.field]),
     ),
   )
 
 // ---- queue ----------------------------------------------------------------
 
 const queueOrders: Record<"title" | "size" | "sizeleft", Order.Order<QueueItem>> = {
-  title: Order.mapInput(Order.string, (q: QueueItem) => (q.title ?? "").toLowerCase()),
-  size: Order.mapInput(Order.number, (q: QueueItem) => q.size ?? 0),
-  sizeleft: Order.mapInput(Order.number, (q: QueueItem) => q.sizeleft ?? 0),
+  title: Order.mapInput(Order.String, (q: QueueItem) => (q.title ?? "").toLowerCase()),
+  size: Order.mapInput(Order.Number, (q: QueueItem) => q.size ?? 0),
+  sizeleft: Order.mapInput(Order.Number, (q: QueueItem) => q.sizeleft ?? 0),
 }
 
 const QueueFilter = Schema.Struct({
   id: Schema.optional(
-    EqualityOperators(Schema.Number).annotations({
+    EqualityOperators(Schema.Number).annotate({
       description: "The queue record's own id.",
     }),
   ),
   movieId: Schema.optional(
-    EqualityOperators(Schema.Number).annotations({
+    EqualityOperators(Schema.Number).annotate({
       description: "Scope to one movie's downloads.",
     }),
   ),
   downloadId: Schema.optional(
-    EqualityOperators(Schema.String).annotations({
+    EqualityOperators(Schema.String).annotate({
       description:
         "The download client's id (torrent hash / nzb id) — stable across polls and into history.",
     }),
   ),
   status: Schema.optional(
-    EqualityOperators(Schema.String).annotations({
+    EqualityOperators(Schema.String).annotate({
       description: "queued | downloading | paused | completed | …",
     }),
   ),
   trackedDownloadState: Schema.optional(
-    EqualityOperators(Schema.String).annotations({
+    EqualityOperators(Schema.String).annotate({
       description: "downloading | importPending | imported | …",
     }),
   ),
   protocol: Schema.optional(
-    EqualityOperators(Schema.String).annotations({ description: "torrent | usenet" }),
+    EqualityOperators(Schema.String).annotate({ description: "torrent | usenet" }),
   ),
   title: Schema.optional(
-    TextOperators.annotations({ description: "Match the queued release title (text operators)." }),
+    TextOperators.annotate({ description: "Match the queued release title (text operators)." }),
   ),
 })
 type QueueFilterValue = Schema.Schema.Type<typeof QueueFilter>
 const QueueSort = Schema.Array(
   Schema.Struct({
-    field: Schema.Literal("title", "size", "sizeleft"),
+    field: Schema.Literals(["title", "size", "sizeleft"]),
     order: Schema.optional(SortOrder),
   }),
 )
@@ -531,9 +542,7 @@ const matchesQueue = (q: QueueItem, f: QueueFilterValue = {}) =>
 
 const queueOrder = (sort: QueueSortValue) =>
   Order.combineAll(
-    sort.map((s) =>
-      s.order === "desc" ? Order.reverse(queueOrders[s.field]) : queueOrders[s.field],
-    ),
+    sort.map((s) => (s.order === "desc" ? Order.flip(queueOrders[s.field]) : queueOrders[s.field])),
   )
 
 // ---- tools ----------------------------------------------------------------
@@ -543,21 +552,21 @@ const GetSystemStatus = Tool.make("get_system_status", {
     "Get the Radarr instance status — version, runtime, OS, database, and authentication info.",
   success: SystemStatus,
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListMovies = Tool.make("list_movies", {
   description:
     "List movies in the Radarr library as lean summaries; filter, sort, and paginate (opaque " +
     "cursor). Use this to resolve a movie title to its Radarr movie id before searching for " +
     "releases — Radarr can only search for a movie already in the library.",
-  parameters: {
+  parameters: Schema.Struct({
     filter: Schema.optional(MovieFilter),
     sort: Schema.optional(MovieSort),
     page: Schema.optional(PageInput),
-  },
+  }),
   success: CursorPage(MovieSummary),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const SearchReleases = Tool.make("search_releases", {
   description:
@@ -566,15 +575,15 @@ const SearchReleases = Tool.make("search_releases", {
     "its guid + indexerId; pass those to grab_release to grab one. Codec (HEVC/x265) lives in the " +
     "title, so filter it via filter.title.contains; resolution comes from filter.resolution. " +
     "Default order is Radarr's own ranking unless you pass sort.",
-  parameters: {
+  parameters: Schema.Struct({
     movieId: Schema.Number,
     filter: Schema.optional(ReleaseFilter),
     sort: Schema.optional(ReleaseSort),
     page: Schema.optional(PageInput),
-  },
+  }),
   success: CursorPage(Release),
   failure: ToolError,
-}).annotateContext(searchHints)
+}).annotateMerge(searchHints)
 
 const GrabRelease = Tool.make("grab_release", {
   description:
@@ -583,31 +592,31 @@ const GrabRelease = Tool.make("grab_release", {
     "confirmation that the download started. To confirm, poll list_queue filtered by the movieId " +
     "you searched, find the new record, then track it by its downloadId (filter.downloadId) and " +
     "watch status / trackedDownloadState.",
-  parameters: {
+  parameters: Schema.Struct({
     guid: Schema.String,
     indexerId: Schema.Number,
     title: Schema.optional(
-      Schema.String.annotations({
+      Schema.String.annotate({
         description: "The release title, echoed back in the acknowledgement. Optional.",
       }),
     ),
-  },
+  }),
   success: GrabResult,
   failure: ToolError,
-}).annotateContext(grabHints)
+}).annotateMerge(grabHints)
 
 const ListQueue = Tool.make("list_queue", {
   description:
     "List the Radarr download queue — grabs in flight on the download client; filter, sort, and " +
     "paginate. Use after grab_release to confirm a download started.",
-  parameters: {
+  parameters: Schema.Struct({
     filter: Schema.optional(QueueFilter),
     sort: Schema.optional(QueueSort),
     page: Schema.optional(PageInput),
-  },
+  }),
   success: CursorPage(QueueItem),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const LookupMovie = Tool.make("lookup_movie", {
   description:
@@ -615,10 +624,10 @@ const LookupMovie = Tool.make("lookup_movie", {
     "(title, year, imdb, or tmdb). Returns candidates carrying their tmdbId; an item with no id " +
     "isn't in the library yet, while a present id is its existing library movie id. Pass the " +
     "chosen tmdbId to add_movie. Slow — it queries an external metadata provider.",
-  parameters: { term: Schema.String },
+  parameters: Schema.Struct({ term: Schema.String }),
   success: ListResult(MovieLookupSummary),
   failure: ToolError,
-}).annotateContext(searchHints)
+}).annotateMerge(searchHints)
 
 const AddMovie = Tool.make("add_movie", {
   description:
@@ -626,48 +635,48 @@ const AddMovie = Tool.make("add_movie", {
     "(list_quality_profiles) and root folder (list_root_folders). This does NOT start a release " +
     "search — to get a file, follow up with search_releases then grab_release, filtering codec " +
     "(HEVC/x265) and resolution there. Returns the added movie.",
-  parameters: {
+  parameters: Schema.Struct({
     tmdbId: Schema.Number,
     qualityProfileId: Schema.Number,
     rootFolderPath: Schema.String,
     monitored: Schema.optional(
-      Schema.Boolean.annotations({
+      Schema.Boolean.annotate({
         description:
           "Whether Radarr monitors the movie for releases. Defaults to true (monitored) when omitted.",
       }),
     ),
     minimumAvailability: Schema.optional(
-      Schema.String.annotations({
+      Schema.String.annotate({
         description:
           'Earliest point Radarr treats the movie as available to search: "tba", "announced", ' +
           '"inCinemas", or "released". Defaults to "released" when omitted.',
       }),
     ),
-  },
+  }),
   success: MovieSummary,
   failure: ToolError,
-}).annotateContext(addHints)
+}).annotateMerge(addHints)
 
 const RemoveMovie = Tool.make("remove_movie", {
   description: "Remove a movie from the library by its Radarr movie id. Echoes the removed id.",
-  parameters: {
+  parameters: Schema.Struct({
     id: Schema.Number,
     deleteFiles: Schema.optional(
-      Schema.Boolean.annotations({
+      Schema.Boolean.annotate({
         description:
           "Whether to also delete the movie's files on disk. Defaults to false (keep the files) when omitted.",
       }),
     ),
     addImportListExclusion: Schema.optional(
-      Schema.Boolean.annotations({
+      Schema.Boolean.annotate({
         description:
           "Whether to add an import list exclusion so a list doesn't re-add the movie. Defaults to false when omitted.",
       }),
     ),
-  },
+  }),
   success: DeletedResource,
   failure: ToolError,
-}).annotateContext(removeHints)
+}).annotateMerge(removeHints)
 
 const ListQualityProfiles = Tool.make("list_quality_profiles", {
   description:
@@ -675,17 +684,17 @@ const ListQualityProfiles = Tool.make("list_quality_profiles", {
     "isn't a profile field — codec is chosen at grab time via the release title.",
   success: ListResult(QualityProfileSummary),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const GetQualityProfile = Tool.make("get_quality_profile", {
   description:
     "Get one Radarr quality profile in full by id — its quality items tree, cutoff, format-score " +
     "rules, and language. Returns enough to clone, adjust, and re-send via create_quality_profile " +
     "or update_quality_profile.",
-  parameters: { id: Schema.Number },
+  parameters: Schema.Struct({ id: Schema.Number }),
   success: QualityProfile,
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const CreateQualityProfile = Tool.make("create_quality_profile", {
   description:
@@ -693,29 +702,29 @@ const CreateQualityProfile = Tool.make("create_quality_profile", {
     "existing one (get_quality_profile), dropping its id, and adjusting fields. `cutoff` must be " +
     "the id of an allowed item; `language` comes from list_languages and each " +
     "`formatItems[].format` from list_custom_formats. Returns the created profile.",
-  parameters: { profile: QualityProfileInput },
+  parameters: Schema.Struct({ profile: QualityProfileInput }),
   success: QualityProfile,
   failure: ToolError,
-}).annotateContext(writeHints)
+}).annotateMerge(writeHints)
 
 const UpdateQualityProfile = Tool.make("update_quality_profile", {
   description:
     "Update a quality profile by id. Put only the fields to change in `profile`; unspecified " +
     "fields keep their current values. Array fields (items, formatItems) replace wholesale when " +
     "given. Returns the updated profile.",
-  parameters: { id: Schema.Number, profile: QualityProfilePatch },
+  parameters: Schema.Struct({ id: Schema.Number, profile: QualityProfilePatch }),
   success: QualityProfile,
   failure: ToolError,
-}).annotateContext(writeHints)
+}).annotateMerge(writeHints)
 
 const DeleteQualityProfile = Tool.make("delete_quality_profile", {
   description:
     "Delete a quality profile by id. Movies using it must be moved to another profile first, or " +
     "Radarr rejects the delete. Echoes the deleted id.",
-  parameters: { id: Schema.Number },
+  parameters: Schema.Struct({ id: Schema.Number }),
   success: DeletedResource,
   failure: ToolError,
-}).annotateContext(deleteHints)
+}).annotateMerge(deleteHints)
 
 const ListLanguages = Tool.make("list_languages", {
   description:
@@ -723,7 +732,7 @@ const ListLanguages = Tool.make("list_languages", {
     "via create_quality_profile or update_quality_profile.",
   success: ListResult(Language),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListRootFolders = Tool.make("list_root_folders", {
   description:
@@ -731,7 +740,7 @@ const ListRootFolders = Tool.make("list_root_folders", {
     "add_movie.",
   success: ListResult(RootFolder),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 export const RadarrToolkit = Toolkit.make(
   GetSystemStatus,

@@ -56,7 +56,7 @@ describe("get_system_status tool handler", () => {
     const exit = await Effect.runPromiseExit(run(getSystemStatus))
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.isSome(failure)).toBe(true)
     expect(Option.getOrThrow(failure)).toEqual({
       _tag: "SonarrResponseError",
@@ -115,7 +115,7 @@ describe("library tool handlers", () => {
     const exit = await Effect.runPromiseExit(run(listSeries))
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.getOrThrow(failure)).toEqual({
       _tag: "SonarrResponseError",
       message: "Sonarr returned HTTP 401",
@@ -218,7 +218,7 @@ describe("list_series query surface", () => {
     )
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.getOrThrow(failure)).toMatchObject({ _tag: "InvalidCursor" })
   })
 
@@ -405,18 +405,18 @@ describe("list_episodes query surface", () => {
 })
 
 // MCP requires a tool result's `structuredContent` to be a JSON object, and
-// @effect/ai drops the *encoded* success value straight into that field. So a
-// tool's success schema must encode to a struct (`TypeLiteral`). Void is not an
+// `effect/ai` drops the *encoded* success value straight into that field. So a
+// tool's success schema must encode to a struct (`Objects`). Void is not an
 // option: it encodes to no text content, which the transport rejects — the reason
-// deletes echo `{ id }`. The encoded AST is what matters: a schema with nullable
-// fields is a `Transformation` until encoded, and a bare array (`TupleType`) is the
-// shape clients reject with `expected: "record"`.
-const objectShapedSuccess = ["TypeLiteral"]
+// deletes echo `{ id }`. The encoded AST is what matters: nullable fields carry a
+// decoding transformation that only the encoded side strips, and a bare array
+// (`Arrays`) is the shape clients reject with `expected: "record"`.
+const objectShapedSuccess = ["Objects"]
 
 describe("tool success schemas are MCP-valid structured content", () => {
   for (const tool of Object.values(SonarrToolkit.tools)) {
     it(`${tool.name} encodes to an object`, () => {
-      const encoded = SchemaAST.encodedAST(tool.successSchema.ast)
+      const encoded = SchemaAST.toEncoded(tool.successSchema.ast)
       expect(objectShapedSuccess.includes(encoded._tag)).toBe(true)
     })
   }

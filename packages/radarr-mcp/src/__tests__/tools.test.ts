@@ -70,7 +70,7 @@ describe("get_system_status tool handler", () => {
     const exit = await Effect.runPromiseExit(run(getSystemStatus))
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.getOrThrow(failure)).toEqual({
       _tag: "RadarrResponseError",
       message: "Radarr returned HTTP 401",
@@ -157,7 +157,7 @@ describe("library + release tool handlers", () => {
     const exit = await Effect.runPromiseExit(run((radarr) => listMovies(radarr)))
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.getOrThrow(failure)).toEqual({
       _tag: "RadarrResponseError",
       message: "Radarr returned HTTP 401",
@@ -274,7 +274,7 @@ describe("add-funnel tool handlers", () => {
     )
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.getOrThrow(failure)).toEqual({
       _tag: "RadarrResponseError",
       message: "Radarr returned HTTP 401",
@@ -437,7 +437,7 @@ describe("list_movies query surface", () => {
     )
 
     expect(Exit.isFailure(exit)).toBe(true)
-    const failure = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none()
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
     expect(Option.getOrThrow(failure)).toMatchObject({ _tag: "InvalidCursor" })
   })
 
@@ -538,15 +538,15 @@ describe("list_queue query surface", () => {
 })
 
 // MCP requires a tool result's `structuredContent` to be a JSON object, and
-// @effect/ai drops the *encoded* success value straight into that field. So every
-// tool's success schema must encode to a struct (`TypeLiteral`) — never a bare array
+// `effect/ai` drops the *encoded* success value straight into that field. So every
+// tool's success schema must encode to a struct (`Objects`) — never a bare array
 // or void.
-const objectShapedSuccess = ["TypeLiteral"]
+const objectShapedSuccess = ["Objects"]
 
 describe("tool success schemas are MCP-valid structured content", () => {
   for (const tool of Object.values(RadarrToolkit.tools)) {
     it(`${tool.name} encodes to an object`, () => {
-      const encoded = SchemaAST.encodedAST(tool.successSchema.ast)
+      const encoded = SchemaAST.toEncoded(tool.successSchema.ast)
       expect(objectShapedSuccess.includes(encoded._tag)).toBe(true)
     })
   }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { Command, Options } from "@effect/cli"
-import { NodeContext, NodeRuntime } from "@effect/platform-node"
+import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Config, Effect, Layer } from "effect"
+import { Command, Flag } from "effect/cli"
 import pkg from "../package.json" with { type: "json" }
 import { httpServerLive, StdioServerLive } from "./server.js"
 
@@ -9,20 +9,20 @@ import { httpServerLive, StdioServerLive } from "./server.js"
 // self-hosting opts into a wider bind (`--host 0.0.0.0`) behind its own
 // VPN/firewall. Secrets stay in env (SONARR_BASE_URL / SONARR_API_KEY), read by
 // the Sonarr config layer.
-const hostOption = Options.text("host").pipe(
-  Options.withFallbackConfig(Config.string("HOST")),
-  Options.withDefault("127.0.0.1"),
+const hostFlag = Flag.String("host").pipe(
+  Flag.withFallbackConfig(Config.String("HOST")),
+  Flag.withDefault("127.0.0.1"),
 )
-const portOption = Options.integer("port").pipe(
-  Options.withFallbackConfig(Config.integer("PORT")),
-  Options.withDefault(3000),
+const portFlag = Flag.Int("port").pipe(
+  Flag.withFallbackConfig(Config.Int("PORT")),
+  Flag.withDefault(3000),
 )
 
 // Shared by the explicit `stdio` subcommand and the bare `sonarr-mcp` default.
 const runStdio = () => Layer.launch(StdioServerLive)
 
 const stdio = Command.make("stdio", {}, runStdio)
-const http = Command.make("http", { host: hostOption, port: portOption }, ({ host, port }) =>
+const http = Command.make("http", { host: hostFlag, port: portFlag }, ({ host, port }) =>
   Layer.launch(httpServerLive({ host, port })),
 )
 
@@ -31,6 +31,7 @@ const sonarrMcp = Command.make("sonarr-mcp", {}, runStdio).pipe(
   Command.withSubcommands([stdio, http]),
 )
 
-const cli = Command.run(sonarrMcp, { name: "sonarr-mcp", version: pkg.version })
-
-cli(process.argv).pipe(Effect.provide(NodeContext.layer), NodeRuntime.runMain)
+Command.run(sonarrMcp, { version: pkg.version }).pipe(
+  Effect.provide(NodeServices.layer),
+  NodeRuntime.runMain,
+)

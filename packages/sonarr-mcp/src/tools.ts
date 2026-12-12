@@ -10,9 +10,10 @@ import {
   SystemStatus,
   Tag,
 } from "@trugamr/sonarr/effect"
-import { Tool, Toolkit } from "@effect/ai"
 import { isPast, parseISO } from "date-fns"
-import { Context, Effect, Encoding, Order, Predicate, Schema } from "effect"
+import { Context, Effect, Order, Predicate, Schema, Struct } from "effect"
+import { Tool, Toolkit } from "effect/ai"
+import * as Base64Url from "effect/encoding/Base64Url"
 
 /** Tool-call failure shape returned to the model when a Sonarr call fails. */
 const ToolError = Schema.Struct({
@@ -24,7 +25,8 @@ const ToolError = Schema.Struct({
  * Success schema for a list tool. MCP structured content must be a JSON object,
  * never a bare array, so list results are wrapped as `{ items }`.
  */
-const ListResult = <A, I>(item: Schema.Schema<A, I>) => Schema.Struct({ items: Schema.Array(item) })
+const ListResult = <S extends Schema.Constraint>(item: S) =>
+  Schema.Struct({ items: Schema.Array(item) })
 
 /**
  * Success shape for deletes: the affected id. A tool result must serialize to MCP
@@ -56,10 +58,10 @@ const destructiveHints = hints({ readonly: false, destructive: true })
 // query support. Explicit per-field operators keep the inputSchema free of `anyOf`.
 const DEFAULT_PAGE_SIZE = 20
 const MAX_PAGE_SIZE = 100
-const SortOrder = Schema.Literal("asc", "desc")
+const SortOrder = Schema.Literals(["asc", "desc"])
 
 /** Equality + set membership operators over a value type. */
-const EqualityOperators = <A, I>(s: Schema.Schema<A, I>) =>
+const EqualityOperators = <S extends Schema.Constraint>(s: S) =>
   Schema.Struct({
     eq: Schema.optional(s),
     ne: Schema.optional(s),
@@ -67,7 +69,7 @@ const EqualityOperators = <A, I>(s: Schema.Schema<A, I>) =>
     nin: Schema.optional(Schema.Array(s)),
   })
 /** Ordered operators = equality/set + range comparisons (numbers, ISO-date strings). */
-const OrderedOperators = <A, I>(s: Schema.Schema<A, I>) =>
+const OrderedOperators = <S extends Schema.Constraint>(s: S) =>
   Schema.Struct({
     eq: Schema.optional(s),
     ne: Schema.optional(s),
@@ -93,12 +95,16 @@ const BooleanOperator = Schema.Struct({ eq: Schema.optional(Schema.Boolean) })
  * `series.id`, `season.number`) that map to Sonarr query params, which accept one
  * value with no ranges or set membership.
  */
-const ScopeOperator = <A, I>(s: Schema.Schema<A, I>) => Schema.Struct({ eq: s })
+const ScopeOperator = <S extends Schema.Constraint>(s: S) => Schema.Struct({ eq: s })
 
 // Operator-object value types are derived from the schema builders, so the
 // matchers can't drift from the schemas they validate against.
-type EqualityOperatorsValue<A> = Schema.Schema.Type<ReturnType<typeof EqualityOperators<A, A>>>
-type OrderedOperatorsValue<A> = Schema.Schema.Type<ReturnType<typeof OrderedOperators<A, A>>>
+type EqualityOperatorsValue<A> = Schema.Schema.Type<
+  ReturnType<typeof EqualityOperators<Schema.Codec<A>>>
+>
+type OrderedOperatorsValue<A> = Schema.Schema.Type<
+  ReturnType<typeof OrderedOperators<Schema.Codec<A>>>
+>
 export type TextOperatorsValue = Schema.Schema.Type<typeof TextOperators>
 type BooleanOperatorValue = Schema.Schema.Type<typeof BooleanOperator>
 
@@ -116,7 +122,7 @@ const matchOrdered = <T extends string | number>(
   operators?: OrderedOperatorsValue<T>,
 ) =>
   !operators ||
-  (Predicate.isNotNullable(value) &&
+  (Predicate.isNotNullish(value) &&
     matchEquality(value, operators) &&
     (Predicate.isUndefined(operators.gte) || value >= operators.gte) &&
     (Predicate.isUndefined(operators.lte) || value <= operators.lte) &&
@@ -170,7 +176,7 @@ const PageInput = Schema.Struct({
 type PageInputValue = Schema.Schema.Type<typeof PageInput>
 
 /** Result envelope, MCP cursor style: `nextCursor` is absent on the last page. */
-const CursorPage = <A, I>(item: Schema.Schema<A, I>) =>
+const CursorPage = <S extends Schema.Constraint>(item: S) =>
   Schema.Struct({
     items: Schema.Array(item),
     nextCursor: Schema.optional(Schema.String),
@@ -180,14 +186,15 @@ const CursorPage = <A, I>(item: Schema.Schema<A, I>) =>
 // The opaque cursor is a base64url-encoded `{ offset }` JSON object. Clients must
 // treat it as opaque; the offset is meaningful only against the same filter+sort,
 // and a default sort keeps it stable across calls.
-const Cursor = Schema.parseJson(Schema.Struct({ offset: Schema.NonNegativeInt }))
-const encodeCursor = (offset: number) =>
-  Encoding.encodeBase64Url(Schema.encodeSync(Cursor)({ offset }))
+const Cursor = Schema.fromJsonString(
+  Schema.Struct({ offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+)
+const encodeCursor = (offset: number) => Base64Url.encode(Schema.encodeSync(Cursor)({ offset }))
 /** Decode a cursor to its offset; an invalid cursor fails as a tool error. */
 const decodeCursor = (cursor?: string): Effect.Effect<number, { _tag: string; message: string }> =>
   Predicate.isNotUndefined(cursor)
-    ? Encoding.decodeBase64UrlString(cursor).pipe(
-        Effect.flatMap(Schema.decode(Cursor)),
+    ? Effect.fromResult(Base64Url.decodeString(cursor)).pipe(
+        Effect.flatMap(Schema.decodeEffect(Cursor)),
         Effect.map((decoded) => decoded.offset),
         Effect.mapError(() => ({
           _tag: "InvalidCursor",
@@ -220,20 +227,22 @@ const pageByCursor = <A, B>(
 // through `get_series`. The fixed-size `statistics`/`ratings` blocks are kept —
 // small and high-signal (completeness and quality). Derived from the SDK `Series`
 // so field types track the source schema.
-const SeriesSummary = Series.pick(
-  "id",
-  "title",
-  "year",
-  "status",
-  "monitored",
-  "tvdbId",
-  "qualityProfileId",
-  "network",
-  "genres",
-  "seriesType",
-  "path",
-  "statistics",
-  "ratings",
+const SeriesSummary = Series.mapFields(
+  Struct.pick([
+    "id",
+    "title",
+    "year",
+    "status",
+    "monitored",
+    "tvdbId",
+    "qualityProfileId",
+    "network",
+    "genres",
+    "seriesType",
+    "path",
+    "statistics",
+    "ratings",
+  ]),
 )
 type SeriesSummary = Schema.Schema.Type<typeof SeriesSummary>
 
@@ -254,46 +263,46 @@ const toSeriesSummary = (s: Series): SeriesSummary => ({
 })
 
 const seriesOrders: Record<"title" | "year" | "added", Order.Order<Series>> = {
-  title: Order.mapInput(Order.string, (s: Series) => s.title.toLowerCase()),
-  year: Order.mapInput(Order.number, (s: Series) => s.year),
-  added: Order.mapInput(Order.string, (s: Series) => s.added), // ISO 8601 sorts chronologically
+  title: Order.mapInput(Order.String, (s: Series) => s.title.toLowerCase()),
+  year: Order.mapInput(Order.Number, (s: Series) => s.year),
+  added: Order.mapInput(Order.String, (s: Series) => s.added), // ISO 8601 sorts chronologically
 }
 
 const SeriesFilter = Schema.Struct({
   title: Schema.optional(
-    TextOperators.annotations({ description: "Match the series title (text operators)." }),
+    TextOperators.annotate({ description: "Match the series title (text operators)." }),
   ),
   status: Schema.optional(
-    EqualityOperators(Schema.String).annotations({
+    EqualityOperators(Schema.String).annotate({
       description: "continuing | ended | upcoming | deleted",
     }),
   ),
   seriesType: Schema.optional(
-    EqualityOperators(Schema.String).annotations({ description: "standard | daily | anime" }),
+    EqualityOperators(Schema.String).annotate({ description: "standard | daily | anime" }),
   ),
   monitored: Schema.optional(
-    BooleanOperator.annotations({ description: "Whether the series is monitored." }),
+    BooleanOperator.annotate({ description: "Whether the series is monitored." }),
   ),
   qualityProfileId: Schema.optional(
-    EqualityOperators(Schema.Number).annotations({ description: "Quality profile id." }),
+    EqualityOperators(Schema.Number).annotate({ description: "Quality profile id." }),
   ),
   network: Schema.optional(
-    TextOperators.annotations({ description: "Match the network (text operators)." }),
+    TextOperators.annotate({ description: "Match the network (text operators)." }),
   ),
   genres: Schema.optional(
-    TextOperators.annotations({
+    TextOperators.annotate({
       description:
         "Match genres (set semantics), e.g. contains 'drama', in ['Drama'], nin ['Anime'].",
     }),
   ),
   year: Schema.optional(
-    OrderedOperators(Schema.Number).annotations({ description: "Release year (range ops)." }),
+    OrderedOperators(Schema.Number).annotate({ description: "Release year (range ops)." }),
   ),
 })
 type SeriesFilterValue = Schema.Schema.Type<typeof SeriesFilter>
 const SeriesSort = Schema.Array(
   Schema.Struct({
-    field: Schema.Literal("title", "year", "added"),
+    field: Schema.Literals(["title", "year", "added"]),
     order: Schema.optional(SortOrder),
   }),
 )
@@ -312,22 +321,24 @@ const matchesSeries = (s: Series, f: SeriesFilterValue = {}) =>
 const seriesOrder = (sort: SeriesSortValue = []) =>
   Order.combineAll(
     (sort.length ? sort : [{ field: "title" as const }]).map((s) =>
-      s.order === "desc" ? Order.reverse(seriesOrders[s.field]) : seriesOrders[s.field],
+      s.order === "desc" ? Order.flip(seriesOrders[s.field]) : seriesOrders[s.field],
     ),
   )
 
 // The SDK `Episode` carries no heavy nested blocks, so the episode list needs no
 // `include` — the summary keeps `overview` (no get_episode tool to recover it).
-const EpisodeSummary = Episode.pick(
-  "id",
-  "seriesId",
-  "seasonNumber",
-  "episodeNumber",
-  "title",
-  "airDate",
-  "hasFile",
-  "monitored",
-  "overview",
+const EpisodeSummary = Episode.mapFields(
+  Struct.pick([
+    "id",
+    "seriesId",
+    "seasonNumber",
+    "episodeNumber",
+    "title",
+    "airDate",
+    "hasFile",
+    "monitored",
+    "overview",
+  ]),
 )
 type EpisodeSummary = Schema.Schema.Type<typeof EpisodeSummary>
 
@@ -344,43 +355,44 @@ const toEpisodeSummary = (episode: Episode): EpisodeSummary => ({
 })
 
 const EpisodeFilter = Schema.Struct({
-  "series.id": ScopeOperator(Schema.Number).annotations({
+  "series.id": ScopeOperator(Schema.Number).annotate({
     description: "Series whose episodes to fetch (required; sent to Sonarr as seriesId).",
   }),
   "season.number": Schema.optional(
-    ScopeOperator(Schema.Number).annotations({
+    ScopeOperator(Schema.Number).annotate({
       description: "Restrict to one season (sent to Sonarr as seasonNumber).",
     }),
   ),
   title: Schema.optional(
-    TextOperators.annotations({ description: "Match the episode title (text operators)." }),
+    TextOperators.annotate({ description: "Match the episode title (text operators)." }),
   ),
   monitored: Schema.optional(
-    BooleanOperator.annotations({ description: "Whether the episode is monitored." }),
+    BooleanOperator.annotate({ description: "Whether the episode is monitored." }),
   ),
-  hasFile: Schema.optional(
-    BooleanOperator.annotations({ description: "Whether a file is present." }),
-  ),
+  hasFile: Schema.optional(BooleanOperator.annotate({ description: "Whether a file is present." })),
   missing: Schema.optional(
-    Schema.Boolean.annotations({ description: "Convenience: monitored and without a file." }),
+    Schema.Boolean.annotate({ description: "Convenience: monitored and without a file." }),
   ),
   airDate: Schema.optional(
-    OrderedOperators(Schema.String).annotations({
+    OrderedOperators(Schema.String).annotate({
       description: "Air date (UTC ISO) range operators.",
     }),
   ),
   hasAired: Schema.optional(
-    Schema.Boolean.annotations({ description: "Convenience: air date is in the past." }),
+    Schema.Boolean.annotate({ description: "Convenience: air date is in the past." }),
   ),
 })
 type EpisodeFilterValue = Schema.Schema.Type<typeof EpisodeFilter>
 const EpisodeSort = Schema.Array(
-  Schema.Struct({ field: Schema.Literal("episode", "airDate"), order: Schema.optional(SortOrder) }),
+  Schema.Struct({
+    field: Schema.Literals(["episode", "airDate"]),
+    order: Schema.optional(SortOrder),
+  }),
 )
 type EpisodeSortValue = Schema.Schema.Type<typeof EpisodeSort>
 
 const episodeAired = (episode: Episode) =>
-  Predicate.isNotNullable(episode.airDateUtc) && isPast(parseISO(episode.airDateUtc))
+  Predicate.isNotNullish(episode.airDateUtc) && isPast(parseISO(episode.airDateUtc))
 
 // `series.id`/`season.number` scope the Sonarr fetch, so they're applied
 // server-side, not here — this narrows the fetched episodes by the remaining fields.
@@ -393,8 +405,8 @@ const matchesEpisode = (episode: Episode, f: EpisodeFilterValue) =>
   (Predicate.isUndefined(f.hasAired) || f.hasAired === episodeAired(episode))
 
 const byEpisodeNumber: Order.Order<Episode> = Order.combine(
-  Order.mapInput(Order.number, (episode: Episode) => episode.seasonNumber),
-  Order.mapInput(Order.number, (episode: Episode) => episode.episodeNumber),
+  Order.mapInput(Order.Number, (episode: Episode) => episode.seasonNumber),
+  Order.mapInput(Order.Number, (episode: Episode) => episode.episodeNumber),
 )
 // Sort by UTC air date, nulls last regardless of direction.
 const byAirDate =
@@ -402,11 +414,11 @@ const byAirDate =
   (x, y) => {
     const ax = x.airDateUtc
     const ay = y.airDateUtc
-    if (Predicate.isNullable(ax) || Predicate.isNullable(ay)) {
+    if (Predicate.isNullish(ax) || Predicate.isNullish(ay)) {
       // false (present) sorts before true (absent), so nulls land last.
-      return Order.boolean(Predicate.isNullable(ax), Predicate.isNullable(ay))
+      return Order.Boolean(Predicate.isNullish(ax), Predicate.isNullish(ay))
     }
-    return order === "asc" ? Order.string(ax, ay) : Order.string(ay, ax)
+    return order === "asc" ? Order.String(ax, ay) : Order.String(ay, ax)
   }
 
 const episodeFieldOrder = (
@@ -416,7 +428,7 @@ const episodeFieldOrder = (
   field === "airDate"
     ? byAirDate(order)
     : order === "desc"
-      ? Order.reverse(byEpisodeNumber)
+      ? Order.flip(byEpisodeNumber)
       : byEpisodeNumber
 
 const episodeOrder = (sort: EpisodeSortValue = []) =>
@@ -431,27 +443,27 @@ const GetSystemStatus = Tool.make("get_system_status", {
     "Get the Sonarr instance status — version, runtime, OS, database, and authentication info.",
   success: SystemStatus,
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListSeries = Tool.make("list_series", {
   description:
     "List series as lean summaries (including statistics and ratings); filter, sort, " +
     "and paginate (opaque cursor). Call get_series for the full per-season breakdown (seasons[]).",
-  parameters: {
+  parameters: Schema.Struct({
     filter: Schema.optional(SeriesFilter),
     sort: Schema.optional(SeriesSort),
     page: Schema.optional(PageInput),
-  },
+  }),
   success: CursorPage(SeriesSummary),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const GetSeries = Tool.make("get_series", {
   description: "Get a single series by its Sonarr id.",
-  parameters: { seriesId: Schema.Number },
+  parameters: Schema.Struct({ seriesId: Schema.Number }),
   success: Series,
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListEpisodes = Tool.make("list_episodes", {
   description:
@@ -459,52 +471,52 @@ const ListEpisodes = Tool.make("list_episodes", {
     "and paginate (opaque cursor). filter['series.id'] is required and scopes the Sonarr " +
     "fetch (with optional filter['season.number']); the remaining filters narrow the " +
     "fetched episodes client-side.",
-  parameters: {
+  parameters: Schema.Struct({
     filter: EpisodeFilter,
     sort: Schema.optional(EpisodeSort),
     page: Schema.optional(PageInput),
-  },
+  }),
   success: CursorPage(EpisodeSummary),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListQualityProfiles = Tool.make("list_quality_profiles", {
   description: "List Sonarr quality profiles.",
   success: ListResult(QualityProfile),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListTags = Tool.make("list_tags", {
   description: "List Sonarr tags.",
   success: ListResult(Tag),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const CreateTag = Tool.make("create_tag", {
   description: "Create a tag with the given label.",
-  parameters: { label: Schema.String },
+  parameters: Schema.Struct({ label: Schema.String }),
   success: Tag,
   failure: ToolError,
-}).annotateContext(writeHints)
+}).annotateMerge(writeHints)
 
 const DeleteTag = Tool.make("delete_tag", {
   description: "Delete a tag by its id.",
-  parameters: { tagId: Schema.Number },
+  parameters: Schema.Struct({ tagId: Schema.Number }),
   success: DeletedResource,
   failure: ToolError,
-}).annotateContext(destructiveHints)
+}).annotateMerge(destructiveHints)
 
 const ListHealth = Tool.make("list_health", {
   description: "List active Sonarr health-check messages.",
   success: ListResult(Health),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 const ListDiskSpace = Tool.make("list_disk_space", {
   description: "List free and total disk space for Sonarr-visible mounts.",
   success: ListResult(DiskSpace),
   failure: ToolError,
-}).annotateContext(readonlyHints)
+}).annotateMerge(readonlyHints)
 
 export const SonarrToolkit = Toolkit.make(
   GetSystemStatus,

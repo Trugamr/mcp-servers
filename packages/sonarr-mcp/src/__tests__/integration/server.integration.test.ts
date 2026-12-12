@@ -1,5 +1,5 @@
-import { McpSchema } from "@effect/ai"
-import { callMcp } from "@trugamr/testkit/mcp"
+import { McpSchema } from "effect/ai"
+import { connectMcp, type McpSession } from "@trugamr/testkit/mcp"
 import {
   injectSonarr,
   seedSeries,
@@ -14,30 +14,33 @@ const host = "127.0.0.1"
 const port = 38428
 const endpoint = `http://${host}:${port}/mcp`
 
-// Boot the real MCP HTTP server once, pointed at the Sonarr the global setup
-// resolved. Building the layer binds the socket; closing the scope tears it down.
-let scope: Scope.CloseableScope
+let scope: Scope.Closeable
+let session: McpSession
 beforeAll(async () => {
   const { baseUrl, apiKey } = injectSonarr()
-  const config = Layer.setConfigProvider(
-    ConfigProvider.fromMap(
-      new Map([
-        ["SONARR_BASE_URL", baseUrl],
-        ["SONARR_API_KEY", apiKey],
-      ]),
-    ),
+  const config = ConfigProvider.layer(
+    ConfigProvider.fromEnvRecord({
+      SONARR_BASE_URL: baseUrl,
+      SONARR_API_KEY: apiKey,
+    }),
   )
   const server = httpServerLive({ host, port }).pipe(Layer.provide(config))
   scope = Effect.runSync(Scope.make())
   await Effect.runPromise(Layer.buildWithScope(server, scope))
+  session = await connectMcp(endpoint)
 })
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
 // Call a tool and decode the MCP envelope, so a malformed result fails the test.
 const callTool = (name: string, toolArguments: Record<string, unknown>) =>
-  callMcp(endpoint, "tools/call", { name, arguments: toolArguments }).then(
-    Schema.decodeUnknownSync(McpSchema.CallToolResult),
-  )
+  session
+    .call("tools/call", { name, arguments: toolArguments })
+    .then(Schema.decodeUnknownSync(McpSchema.CallToolResult))
+
+const toolErrorOf = (result: typeof McpSchema.CallToolResult.Type): unknown => {
+  const [first] = result.content
+  return first?.type === "text" ? JSON.parse(first.text) : undefined
+}
 
 // List tools wrap their rows as `{ items }` — MCP structured content can't be a
 // bare array — so unwrap that here instead of repeating the cast at each call site.
@@ -82,9 +85,7 @@ describe("sonarr-mcp tools over Streamable HTTP, against a live Sonarr", () => {
     const result = await callTool("get_series", { seriesId: 999_999 })
 
     expect(result.isError).toBe(true)
-    // Failures encode the typed ToolError ({ _tag, message }) under structuredContent,
-    // the same channel successes use — so assert on the tag, not a substring of the result.
-    expect(result.structuredContent).toMatchObject({ _tag: "SonarrResponseError" })
+    expect(toolErrorOf(result)).toMatchObject({ _tag: "SonarrResponseError" })
   })
 
   // The query surface (filter/sort/cursor) is the one tool with real logic on top

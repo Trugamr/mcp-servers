@@ -30,5 +30,5 @@ export const failureOf = <A, E>(exit: Exit.Exit<A, E>): E => {
   if (Exit.isSuccess(exit)) {
     throw new Error("expected failure, got success")
   }
-  return Option.getOrThrow(Cause.failureOption(exit.cause))
+  return Option.getOrThrow(Cause.findErrorOption(exit.cause))
 }

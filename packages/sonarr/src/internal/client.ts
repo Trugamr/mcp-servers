@@ -105,7 +105,7 @@ const make = (config: SonarrConfig): SonarrService => {
  * then read the client from context with `yield* Sonarr` — the idiomatic
  * alternative to threading config through every call.
  */
-export class Sonarr extends Context.Tag("@trugamr/sonarr/Sonarr")<Sonarr, SonarrService>() {
+export class Sonarr extends Context.Service<Sonarr, SonarrService>()("@trugamr/sonarr/Sonarr") {
   static readonly layer = (config: SonarrConfigInput): Layer.Layer<Sonarr> =>
     Layer.sync(Sonarr, () => make(decodeConfig(config)))
 }

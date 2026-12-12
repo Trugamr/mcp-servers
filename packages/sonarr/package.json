@@ -36,8 +36,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
-    "@effect/platform": "0.96.2",
-    "effect": "3.21.4"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@trugamr/kit": "workspace:*",

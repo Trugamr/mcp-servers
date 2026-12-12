@@ -50,12 +50,9 @@ export const lookup = (config: RadarrConfig, term: string) =>
  */
 export const add = (config: RadarrConfig, input: AddMovie) =>
   provideTransport(
-    getJson(
-      config,
-      Schema.Record({ key: Schema.String, value: Schema.Unknown }),
-      `${basePath}/lookup/tmdb`,
-      { urlParams: { tmdbId: input.tmdbId } },
-    ).pipe(
+    getJson(config, Schema.Record(Schema.String, Schema.Unknown), `${basePath}/lookup/tmdb`, {
+      urlParams: { tmdbId: input.tmdbId },
+    }).pipe(
       Effect.flatMap((resource) =>
         sendJson(config, "post", Movie, basePath, {
           ...resource,

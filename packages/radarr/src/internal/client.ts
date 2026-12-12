@@ -115,7 +115,7 @@ const make = (config: RadarrConfig): RadarrService => {
  * read the client from context with `yield* Radarr` — the idiomatic alternative to
  * threading config through every call.
  */
-export class Radarr extends Context.Tag("@trugamr/radarr/Radarr")<Radarr, RadarrService>() {
+export class Radarr extends Context.Service<Radarr, RadarrService>()("@trugamr/radarr/Radarr") {
   static readonly layer = (config: RadarrConfigInput): Layer.Layer<Radarr> =>
     Layer.sync(Radarr, () => make(decodeConfig(config)))
 }

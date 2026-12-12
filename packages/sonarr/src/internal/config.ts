@@ -12,7 +12,7 @@ export const SonarrConfig = Schema.Struct({
 })
 
 export type SonarrConfig = Schema.Schema.Type<typeof SonarrConfig>
-export type SonarrConfigInput = Schema.Schema.Encoded<typeof SonarrConfig>
+export type SonarrConfigInput = Schema.Codec.Encoded<typeof SonarrConfig>
 
 /** Validate raw config; `baseUrl` normalization happens in the schema. */
 export const decodeConfig: (input: SonarrConfigInput) => SonarrConfig =
