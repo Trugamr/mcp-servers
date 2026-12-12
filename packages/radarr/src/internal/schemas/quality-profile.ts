@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import { optionalNullable } from "@trugamr/kit"
 import { Language } from "./language.js"
 
@@ -60,7 +60,7 @@ export const QualityProfileInput = Schema.Struct({
 export type QualityProfileInput = Schema.Schema.Type<typeof QualityProfileInput>
 
 /** A partial profile for updates: every writable field optional, the rest left as-is. */
-export const QualityProfilePatch = Schema.partial(QualityProfileInput)
+export const QualityProfilePatch = QualityProfileInput.mapFields(Struct.map(Schema.optional))
 
 export type QualityProfilePatch = Schema.Schema.Type<typeof QualityProfilePatch>
 

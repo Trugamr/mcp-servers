@@ -11,7 +11,7 @@ import { apiBase } from "./version.js"
 const basePath = `${apiBase}/qualityprofile`
 
 /** The current resource fetched before a merge-and-PUT, kept verbatim so no field is lost. */
-const Passthrough = Schema.Record({ key: Schema.String, value: Schema.Unknown })
+const Passthrough = Schema.Record(Schema.String, Schema.Unknown)
 
 /** `GET /api/v3/qualityprofile` — all quality profiles. */
 export const list = (config: RadarrConfig) =>

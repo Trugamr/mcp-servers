@@ -1,3 +1,4 @@
+import { Effect, Redacted, type Schema } from "effect"
 import {
   FetchHttpClient,
   HttpBody,
@@ -5,8 +6,7 @@ import {
   type HttpClientError,
   HttpClientResponse,
   type UrlParams,
-} from "@effect/platform"
-import { Effect, type ParseResult, Redacted, type Schema, type Scope } from "effect"
+} from "effect/http"
 import type { ServarrRequestConfig } from "./config.js"
 
 /**
@@ -31,6 +31,11 @@ export interface RequestOptions {
   readonly urlParams?: UrlParams.Input | undefined
 }
 
+const isRequestReason = (reason: HttpClientError.HttpClientErrorReason): boolean =>
+  reason._tag === "TransportError" ||
+  reason._tag === "EncodeError" ||
+  reason._tag === "InvalidUrlError"
+
 /** The `X-Api-Key` header. Unwraps the `Redacted` key only here, at the request boundary. */
 const apiKeyHeader = (config: ServarrRequestConfig) => ({
   "X-Api-Key": Redacted.value(config.apiKey),
@@ -50,22 +55,17 @@ export const makeHttp = <RequestError, ResponseError, DecodeError>(
   type Error = RequestError | ResponseError | DecodeError
 
   /**
-   * Map the platform's transport/decoding failures onto the SDK's branded errors.
-   * Kept separate from the non-2xx check so `catchTags` only ever discriminates the
-   * three concrete `@effect/platform` tags — never the SDK's opaque error types.
+   * A request-side `HttpClientError` (transport, encode, invalid URL) never reached the
+   * instance; any other reason is a body the client couldn't read.
    */
   const mapPlatformErrors = <A, R>(
-    effect: Effect.Effect<
-      A,
-      HttpClientError.RequestError | HttpClientError.ResponseError | ParseResult.ParseError,
-      R
-    >,
+    effect: Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError, R>,
   ): Effect.Effect<A, RequestError | DecodeError, R> =>
     effect.pipe(
       Effect.catchTags({
-        RequestError: (cause) => Effect.fail(errors.request(cause)),
-        ResponseError: (cause) => Effect.fail(errors.decode(cause)),
-        ParseError: (cause) => Effect.fail(errors.decode(cause)),
+        HttpClientError: (cause) =>
+          Effect.fail(isRequestReason(cause.reason) ? errors.request(cause) : errors.decode(cause)),
+        SchemaError: (cause) => Effect.fail(errors.decode(cause)),
       }),
     )
 
@@ -82,26 +82,22 @@ export const makeHttp = <RequestError, ResponseError, DecodeError>(
   const request = <A>(
     send: (
       client: HttpClient.HttpClient,
-    ) => Effect.Effect<
-      HttpClientResponse.HttpClientResponse,
-      HttpClientError.HttpClientError,
-      Scope.Scope
-    >,
+    ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>,
     decode: (
       response: HttpClientResponse.HttpClientResponse,
-    ) => Effect.Effect<A, HttpClientError.ResponseError | ParseResult.ParseError>,
+    ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError>,
   ): Effect.Effect<A, Error, HttpClient.HttpClient> =>
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient
       const response = yield* mapPlatformErrors(send(client))
       yield* ensureSuccess(response)
       return yield* mapPlatformErrors(decode(response))
-    }).pipe(Effect.scoped)
+    })
 
   /** GET against the instance and decode the JSON body with `schema`. */
-  const getJson = <A, I>(
+  const getJson = <A>(
     config: ServarrRequestConfig,
-    schema: Schema.Schema<A, I>,
+    schema: Schema.Decoder<A>,
     path: string,
     options?: RequestOptions,
   ): Effect.Effect<A, Error, HttpClient.HttpClient> =>
@@ -115,10 +111,10 @@ export const makeHttp = <RequestError, ResponseError, DecodeError>(
     )
 
   /** POST/PUT a JSON `body` and decode the JSON response with `schema`. */
-  const sendJson = <A, I>(
+  const sendJson = <A>(
     config: ServarrRequestConfig,
     method: "post" | "put",
-    schema: Schema.Schema<A, I>,
+    schema: Schema.Decoder<A>,
     path: string,
     body: unknown,
     options?: RequestOptions,
@@ -128,7 +124,7 @@ export const makeHttp = <RequestError, ResponseError, DecodeError>(
         client[method](`${config.baseUrl}${path}`, {
           headers: apiKeyHeader(config),
           urlParams: options?.urlParams,
-          body: HttpBody.unsafeJson(body),
+          body: HttpBody.jsonUnsafe(body),
         }),
       HttpClientResponse.schemaBodyJson(schema),
     )
@@ -150,7 +146,7 @@ export const makeHttp = <RequestError, ResponseError, DecodeError>(
         client[method](`${config.baseUrl}${path}`, {
           headers: apiKeyHeader(config),
           urlParams: options?.urlParams,
-          body: HttpBody.unsafeJson(body),
+          body: HttpBody.jsonUnsafe(body),
         }),
       () => Effect.void,
     )

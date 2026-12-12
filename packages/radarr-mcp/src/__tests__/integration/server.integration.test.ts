@@ -1,5 +1,5 @@
-import { McpSchema } from "@effect/ai"
-import { callMcp } from "@trugamr/testkit/mcp"
+import { McpSchema } from "effect/ai"
+import { connectMcp, type McpSession } from "@trugamr/testkit/mcp"
 import {
   injectRadarr,
   MOVIE_ROOT_FOLDER,
@@ -15,33 +15,35 @@ const host = "127.0.0.1"
 const port = 38528
 const endpoint = `http://${host}:${port}/mcp`
 
-// Boot the real MCP HTTP server once, pointed at the Radarr the global setup
-// resolved, and seed one real movie so list_movies/search_releases have a target.
-// Building the layer binds the socket; closing the scope tears it down.
-let scope: Scope.CloseableScope
+let scope: Scope.Closeable
+let session: McpSession
 let seeded: SeededMovie
 beforeAll(async () => {
   const { baseUrl, apiKey } = injectRadarr()
-  const config = Layer.setConfigProvider(
-    ConfigProvider.fromMap(
-      new Map([
-        ["RADARR_BASE_URL", baseUrl],
-        ["RADARR_API_KEY", apiKey],
-      ]),
-    ),
+  const config = ConfigProvider.layer(
+    ConfigProvider.fromEnvRecord({
+      RADARR_BASE_URL: baseUrl,
+      RADARR_API_KEY: apiKey,
+    }),
   )
   const server = httpServerLive({ host, port }).pipe(Layer.provide(config))
   scope = Effect.runSync(Scope.make())
   await Effect.runPromise(Layer.buildWithScope(server, scope))
+  session = await connectMcp(endpoint)
   seeded = await seedMovie()
 })
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
 // Call a tool and decode the MCP envelope, so a malformed result fails the test.
 const callTool = (name: string, toolArguments: Record<string, unknown>) =>
-  callMcp(endpoint, "tools/call", { name, arguments: toolArguments }).then(
-    Schema.decodeUnknownSync(McpSchema.CallToolResult),
-  )
+  session
+    .call("tools/call", { name, arguments: toolArguments })
+    .then(Schema.decodeUnknownSync(McpSchema.CallToolResult))
+
+const toolErrorOf = (result: typeof McpSchema.CallToolResult.Type): unknown => {
+  const [first] = result.content
+  return first?.type === "text" ? JSON.parse(first.text) : undefined
+}
 
 // List tools wrap their rows as `{ items }` — MCP structured content can't be a
 // bare array — so unwrap that here instead of repeating the cast at each call site.
@@ -105,9 +107,7 @@ describe("radarr-mcp tools over Streamable HTTP, against a live Radarr", () => {
     const result = await callTool("grab_release", { guid: "does-not-exist", indexerId: 999 })
 
     expect(result.isError).toBe(true)
-    // Failures encode the typed ToolError ({ _tag, message }) under structuredContent,
-    // the same channel successes use — so assert on the tag, not a substring.
-    expect(result.structuredContent).toMatchObject({ _tag: "RadarrResponseError" })
+    expect(toolErrorOf(result)).toMatchObject({ _tag: "RadarrResponseError" })
   })
 
   it("list_quality_profiles returns the default profiles as lean id + name items", async () => {
@@ -169,6 +169,6 @@ describe("radarr-mcp tools over Streamable HTTP, against a live Radarr", () => {
     })
 
     expect(result.isError).toBe(true)
-    expect(result.structuredContent).toMatchObject({ _tag: "RadarrResponseError" })
+    expect(toolErrorOf(result)).toMatchObject({ _tag: "RadarrResponseError" })
   })
 })

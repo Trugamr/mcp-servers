@@ -12,7 +12,7 @@ export const RadarrConfig = Schema.Struct({
 })
 
 export type RadarrConfig = Schema.Schema.Type<typeof RadarrConfig>
-export type RadarrConfigInput = Schema.Schema.Encoded<typeof RadarrConfig>
+export type RadarrConfigInput = Schema.Codec.Encoded<typeof RadarrConfig>
 
 /** Validate raw config; `baseUrl` normalization happens in the schema. */
 export const decodeConfig: (input: RadarrConfigInput) => RadarrConfig =

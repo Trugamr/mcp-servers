@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Option, Predicate, Schema, SchemaGetter } from "effect"
 
 /**
  * A field a Servarr app may send as `null` or omit entirely. Servarr
@@ -7,5 +7,10 @@ import { Schema } from "effect"
  * the `null` and surface a decode error. Use this for any field whose presence or
  * non-nullness isn't guaranteed.
  */
-export const optionalNullable = <A, I>(schema: Schema.Schema<A, I>) =>
-  Schema.optionalWith(schema, { nullable: true })
+export const optionalNullable = <S extends Schema.Constraint>(schema: S) =>
+  Schema.optional(Schema.NullOr(schema)).pipe(
+    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
+      decode: SchemaGetter.transformOptional(Option.filter(Predicate.isNotNull)),
+      encode: SchemaGetter.passthroughSupertype(),
+    }),
+  )

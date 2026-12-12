@@ -1,18 +1,18 @@
-import { type Redacted, Schema } from "effect"
+import { type Redacted, Schema, SchemaTransformation } from "effect"
 
 /**
  * `baseUrl` must be absolute http(s); its trailing slashes are stripped during
  * decode so joined request paths never produce a double slash. Each SDK composes
  * this into its own named config struct.
  */
-export const BaseUrl = Schema.transform(
-  Schema.String.pipe(Schema.pattern(/^https?:\/\//)),
-  Schema.String,
-  {
-    strict: true,
-    decode: (url) => url.replace(/\/+$/, ""),
-    encode: (url) => url,
-  },
+export const BaseUrl = Schema.String.check(Schema.isPattern(/^https?:\/\//)).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (url) => url.replace(/\/+$/, ""),
+      encode: (url) => url,
+    }),
+  ),
 )
 
 /**
@@ -20,7 +20,7 @@ export const BaseUrl = Schema.transform(
  * and `JSON.stringify`. Input stays a plain non-empty string; unwrap with
  * `Redacted.value` only at the request boundary.
  */
-export const ApiKey = Schema.Redacted(Schema.String.pipe(Schema.minLength(1)))
+export const ApiKey = Schema.RedactedFromValue(Schema.String.check(Schema.isMinLength(1)))
 
 /**
  * The decoded config the HTTP engine reads: an absolute `baseUrl` and a redacted
