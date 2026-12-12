@@ -17,33 +17,21 @@
   },
   "devDependencies": {
     "@changesets/changelog-github": "0.7.0",
-    "@changesets/cli": "2.31.0",
-    "@types/node": "^24.0.0",
-    "@typescript/native-preview": "7.0.0-dev.20260624.1",
-    "@vitest/coverage-v8": "4.1.9",
-    "eslint-plugin-unicorn": "69.0.0",
-    "lefthook": "^2.1.9",
-    "msw": "2.14.6",
-    "oxfmt": "0.56.0",
-    "oxlint": "1.71.0",
-    "tsdown": "0.22.3",
-    "turbo": "2.10.0",
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "@changesets/cli": "2.31.1",
+    "@types/node": "^24.19.5",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint-plugin-unicorn": "80.0.0",
+    "lefthook": "^2.3.2",
+    "msw": "3.0.10",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "tsdown": "0.23.10",
+    "turbo": "2.11.14",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   },
   "engines": {
-    "node": ">=24.0.0 <24.17.0"
+    "node": ">=24.18.0 <25"
   },
-  "packageManager": "pnpm@10.10.0",
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "@typescript/native-preview",
-      "lefthook"
-    ],
-    "ignoredBuiltDependencies": [
-      "cpu-features",
-      "protobufjs",
-      "ssh2"
-    ]
-  }
+  "packageManager": "pnpm@12.29.0"
 }

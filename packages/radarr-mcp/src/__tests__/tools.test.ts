@@ -42,7 +42,7 @@ const TestRadarr = Radarr.layer({ baseUrl, apiKey })
 
 const server = setupServer()
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
@@ -51,7 +51,8 @@ const run = <A, E>(build: (radarr: RadarrService) => Effect.Effect<A, E>) =>
   Effect.flatMap(Radarr, build).pipe(Effect.provide(TestRadarr))
 
 const makeMovie = (overrides: Partial<Movie> = {}) => ({ ...movieFixture, ...overrides })
-const ids = (r: { items: ReadonlyArray<{ id: number }> }) => r.items.map((item) => item.id).sort()
+const ids = (r: { items: ReadonlyArray<{ id: number }> }) =>
+  r.items.map((item) => item.id).toSorted()
 const guids = (r: { items: ReadonlyArray<{ guid: string }> }) => r.items.map((item) => item.guid)
 
 describe("get_system_status tool handler", () => {
@@ -364,10 +365,14 @@ describe("quality profile + language config tool handlers", () => {
   })
 })
 
-describe("list_movies query surface", () => {
-  const mockMovies = (data: ReadonlyArray<unknown>) =>
-    server.use(http.get(apiUrl("/movie"), () => HttpResponse.json(data)))
+const mockMovies = (data: ReadonlyArray<unknown>) =>
+  server.use(http.get(apiUrl("/movie"), () => HttpResponse.json(data)))
 
+// Run list_movies with one filter and return the matching ids (sorted).
+const movieIds = (filter: MovieListArguments["filter"]) =>
+  Effect.runPromise(run((r) => listMovies(r, { filter }))).then(ids)
+
+describe("list_movies query surface", () => {
   // Three movies exercising every filterable field.
   const library = [
     makeMovie({
@@ -406,10 +411,6 @@ describe("list_movies query surface", () => {
   ]
 
   beforeEach(() => mockMovies(library))
-
-  // Run list_movies with one filter and return the matching ids (sorted).
-  const movieIds = (filter: MovieListArguments["filter"]) =>
-    Effect.runPromise(run((r) => listMovies(r, { filter }))).then(ids)
 
   it("caps the default page and returns a cursor for the next", async () => {
     mockMovies(
@@ -478,14 +479,14 @@ describe("list_movies query surface", () => {
   })
 })
 
+// Search releases for movie 5 with the given query and return the guids in result order.
+const searchGuids = (query: Omit<ReleaseSearchArguments, "movieId"> = {}) =>
+  Effect.runPromise(run((r) => searchReleases(r, { movieId: 5, ...query }))).then(guids)
+
 describe("search_releases query surface", () => {
   beforeEach(() =>
     server.use(http.get(apiUrl("/release"), () => HttpResponse.json(releasesFixture))),
   )
-
-  // Search releases for movie 5 with the given query and return the guids in result order.
-  const searchGuids = (query: Omit<ReleaseSearchArguments, "movieId"> = {}) =>
-    Effect.runPromise(run((r) => searchReleases(r, { movieId: 5, ...query }))).then(guids)
 
   it("filters by codec via the title (the 1080p HEVC case)", async () => {
     expect(
@@ -512,14 +513,14 @@ describe("search_releases query surface", () => {
   })
 })
 
+// Run list_queue with one filter and return the matching records.
+const queueItems = (filter: QueueListArguments["filter"]) =>
+  Effect.runPromise(run((r) => listQueue(r, { filter }))).then((result) => result.items)
+
 describe("list_queue query surface", () => {
   beforeEach(() =>
     server.use(http.get(apiUrl("/queue"), () => HttpResponse.json(queuePageFixture))),
   )
-
-  // Run list_queue with one filter and return the matching records.
-  const queueItems = (filter: QueueListArguments["filter"]) =>
-    Effect.runPromise(run((r) => listQueue(r, { filter }))).then((result) => result.items)
 
   it("filters by status and movieId", async () => {
     expect(await queueItems({ status: { eq: "downloading" } })).toHaveLength(1)

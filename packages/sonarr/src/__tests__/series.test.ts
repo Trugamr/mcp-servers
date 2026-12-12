@@ -20,7 +20,7 @@ describe("Sonarr service — series", () => {
   })
 
   it("gets a series by id, interpolating it into the path", async () => {
-    // Registered only for `/series/5`; with `onUnhandledRequest: "error"`, this
+    // Registered only for `/series/5`; with `onUnhandledFrame: "error"`, this
     // succeeding proves `series.get(5)` builds `/api/v3/series/5`.
     server.use(http.get(`${seriesUrl}/5`, () => HttpResponse.json(seriesFixture)))
 

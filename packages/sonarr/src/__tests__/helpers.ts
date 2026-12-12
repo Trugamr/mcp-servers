@@ -47,7 +47,7 @@ export const failureOf = <A, E>(exit: Exit.Exit<A, E>): E => {
 /** An MSW server with its lifecycle hooks registered for the calling test file. */
 export const setupMockServer = () => {
   const server = setupServer()
-  beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+  beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
   afterEach(() => server.resetHandlers())
   afterAll(() => server.close())
   return server

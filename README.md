@@ -4,7 +4,7 @@ A library-first monorepo wrapping daily-use apps (Sonarr, the rest of the \*arr 
 
 - **npm scope:** `@trugamr/*`
 - **Engine:** Node `24.x` (LTS) + pnpm `10.x`, resolved by [proto](https://moonrepo.dev/proto) from `package.json` (`engines.node` + `packageManager`)
-- **Toolchain:** `tsgo` (typecheck), `oxlint` (lint), `oxfmt` (format), `tsdown` (build), `vitest` + `msw` (unit tests), `testcontainers` (integration tests)
+- **Toolchain:** `tsc` (TypeScript 7, typecheck), `oxlint` (lint), `oxfmt` (format), `tsdown` (build), `vitest` + `msw` (unit tests), `testcontainers` (integration tests)
 - **Core:** every SDK is built on [Effect](https://effect.website). The published entry is the Effect surface on the `/effect` subpath (e.g. `@trugamr/sonarr/effect`); the bare `@trugamr/sonarr` entry is reserved for a Promise surface layered over it later.
 
 ## Packages
