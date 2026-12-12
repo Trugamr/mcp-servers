@@ -1,6 +1,8 @@
-import { Context, type Effect, Layer } from "effect"
-import { decodeConfig, type RadarrConfig, type RadarrConfigInput } from "./config.js"
+import { Context, Effect, Layer, type Schema } from "effect"
+import type { HttpClient } from "effect/http"
+import { decodeConfig, type RadarrConfigInput } from "./config.js"
 import type { RadarrError } from "./errors.js"
+import { makeRadarrHttp, type RadarrHttp } from "./http.js"
 import * as language from "./language.js"
 import * as movie from "./movie.js"
 import type { AddMovie, RemoveMovieOptions } from "./movie.js"
@@ -70,52 +72,60 @@ export interface RadarrService extends RadarrV3Api {
   readonly v3: RadarrV3Api
 }
 
-const makeV3 = (config: RadarrConfig): RadarrV3Api => ({
+const makeV3 = (http: RadarrHttp): RadarrV3Api => ({
   system: {
-    getStatus: getStatus(config),
+    getStatus: getStatus(http),
   },
   movie: {
-    list: movie.list(config),
-    get: (id) => movie.get(config, id),
-    lookup: (term) => movie.lookup(config, term),
-    add: (input) => movie.add(config, input),
-    remove: (id, options) => movie.remove(config, id, options),
+    list: movie.list(http),
+    get: (id) => movie.get(http, id),
+    lookup: (term) => movie.lookup(http, term),
+    add: (input) => movie.add(http, input),
+    remove: (id, options) => movie.remove(http, id, options),
   },
   release: {
-    search: (movieId) => release.search(config, movieId),
-    grab: (body) => release.grab(config, body),
+    search: (movieId) => release.search(http, movieId),
+    grab: (body) => release.grab(http, body),
   },
   queue: {
-    list: queue.list(config),
+    list: queue.list(http),
   },
   qualityProfile: {
-    list: qualityProfile.list(config),
-    get: (id) => qualityProfile.get(config, id),
-    create: (body) => qualityProfile.create(config, body),
-    update: (id, patch) => qualityProfile.update(config, id, patch),
-    remove: (id) => qualityProfile.remove(config, id),
+    list: qualityProfile.list(http),
+    get: (id) => qualityProfile.get(http, id),
+    create: (body) => qualityProfile.create(http, body),
+    update: (id, patch) => qualityProfile.update(http, id, patch),
+    remove: (id) => qualityProfile.remove(http, id),
   },
   language: {
-    list: language.list(config),
-    get: (id) => language.get(config, id),
+    list: language.list(http),
+    get: (id) => language.get(http, id),
   },
   rootFolder: {
-    list: rootFolder.list(config),
+    list: rootFolder.list(http),
   },
 })
 
-const make = (config: RadarrConfig): RadarrService => {
-  const v3 = makeV3(config)
+const make = (http: RadarrHttp): RadarrService => {
+  const v3 = makeV3(http)
   const latest = v3 // the one place "latest" is defined; the flat members mirror it
   return { ...latest, v3 }
 }
 
 /**
- * The Radarr client as an Effect service. Provide `Radarr.layer(config)` once, then
- * read the client from context with `yield* Radarr` — the idiomatic alternative to
- * threading config through every call.
+ * The Radarr client as an Effect service. Provide `Radarr.layer(config)` once, with an
+ * `HttpClient` underneath (e.g. `FetchHttpClient.layer`), then read the client from
+ * context with `yield* Radarr`. Invalid config fails the layer with a `SchemaError`.
  */
 export class Radarr extends Context.Service<Radarr, RadarrService>()("@trugamr/radarr/Radarr") {
-  static readonly layer = (config: RadarrConfigInput): Layer.Layer<Radarr> =>
-    Layer.sync(Radarr, () => make(decodeConfig(config)))
+  static readonly layer = (
+    config: RadarrConfigInput,
+  ): Layer.Layer<Radarr, Schema.SchemaError, HttpClient.HttpClient> =>
+    Layer.effect(
+      Radarr,
+      Effect.gen(function* () {
+        const http = yield* makeRadarrHttp(yield* decodeConfig(config))
+        return make(http)
+      }),
+    )
 }

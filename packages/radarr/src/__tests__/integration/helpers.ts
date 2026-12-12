@@ -1,10 +1,11 @@
 import { injectRadarr } from "@trugamr/testkit/radarr"
-import { Cause, Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Layer, Option } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { Radarr, type RadarrService } from "../../effect.js"
 
 // The live instance resolved by the global setup — either the booted container or
 // the one supplied via RADARR_BASE_URL / RADARR_API_KEY.
-const LiveRadarr = Radarr.layer(injectRadarr())
+const LiveRadarr = Radarr.layer(injectRadarr()).pipe(Layer.provide(FetchHttpClient.layer))
 
 /**
  * Resolve a client operation against the live instance to an Exit, so each test can

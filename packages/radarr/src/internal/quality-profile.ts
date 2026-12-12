@@ -1,6 +1,5 @@
 import { Effect, Schema } from "effect"
-import type { RadarrConfig } from "./config.js"
-import { del, getJson, provideTransport, sendJson } from "./http.js"
+import type { RadarrHttp } from "./http.js"
 import {
   QualityProfile,
   type QualityProfileInput,
@@ -14,31 +13,30 @@ const basePath = `${apiBase}/qualityprofile`
 const Passthrough = Schema.Record(Schema.String, Schema.Unknown)
 
 /** `GET /api/v3/qualityprofile` — all quality profiles. */
-export const list = (config: RadarrConfig) =>
-  provideTransport(getJson(config, Schema.Array(QualityProfile), basePath))
+export const list = (http: RadarrHttp) => http.getJson(Schema.Array(QualityProfile), basePath)
 
 /** `GET /api/v3/qualityprofile/{id}` — a single quality profile. */
-export const get = (config: RadarrConfig, id: number) =>
-  provideTransport(getJson(config, QualityProfile, `${basePath}/${id}`))
+export const get = (http: RadarrHttp, id: number) =>
+  http.getJson(QualityProfile, `${basePath}/${id}`)
 
 /** `POST /api/v3/qualityprofile` — create a profile from a full body. Returns the created profile. */
-export const create = (config: RadarrConfig, body: QualityProfileInput) =>
-  provideTransport(sendJson(config, "post", QualityProfile, basePath, body))
+export const create = (http: RadarrHttp, body: QualityProfileInput) =>
+  http.sendJson("post", QualityProfile, basePath, body)
 
 /**
  * `PUT /api/v3/qualityprofile/{id}` — update a profile. Fetches the current resource
  * permissively and overlays `patch` so unmodeled and unspecified fields survive (a lean
  * decode would drop them), then PUTs the merged body. Returns the updated profile.
  */
-export const update = (config: RadarrConfig, id: number, patch: QualityProfilePatch) =>
-  provideTransport(
-    getJson(config, Passthrough, `${basePath}/${id}`).pipe(
-      Effect.flatMap((current) =>
-        sendJson(config, "put", QualityProfile, `${basePath}/${id}`, { ...current, ...patch, id }),
-      ),
-    ),
-  )
+export const update = (http: RadarrHttp, id: number, patch: QualityProfilePatch) =>
+  Effect.gen(function* () {
+    const current = yield* http.getJson(Passthrough, `${basePath}/${id}`)
+    return yield* http.sendJson("put", QualityProfile, `${basePath}/${id}`, {
+      ...current,
+      ...patch,
+      id,
+    })
+  })
 
 /** `DELETE /api/v3/qualityprofile/{id}` — delete a quality profile. */
-export const remove = (config: RadarrConfig, id: number) =>
-  provideTransport(del(config, `${basePath}/${id}`))
+export const remove = (http: RadarrHttp, id: number) => http.del(`${basePath}/${id}`)

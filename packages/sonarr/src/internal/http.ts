@@ -1,16 +1,22 @@
-import { makeHttp } from "@trugamr/kit"
-import { SonarrDecodeError, SonarrRequestError, SonarrResponseError } from "./errors.js"
+import { makeServarrHttp, type ServarrHttp } from "@trugamr/kit"
+import type { SonarrConfig } from "./config.js"
+import {
+  SonarrDecodeError,
+  type SonarrError,
+  SonarrRequestError,
+  SonarrResponseError,
+} from "./errors.js"
+
+/** The HTTP verbs bound to one Sonarr instance, failing with `SonarrError`. */
+export type SonarrHttp = ServarrHttp<SonarrError>
 
 /**
- * The HTTP verbs, bound to Sonarr's branded errors. The shared engine lives in
- * `@trugamr/kit`; this is the single place those generic failures map onto the
- * typed `SonarrError` channel. Resource modules import `getJson`/`sendJson`/`del`
- * from here.
+ * Bind the verbs to `config` over the `HttpClient` in context. The single place the
+ * engine's generic failures map onto the typed `SonarrError` channel.
  */
-export const { getJson, sendJson, del } = makeHttp({
-  request: (cause) => new SonarrRequestError({ cause }),
-  response: (status, cause) => new SonarrResponseError({ status, cause }),
-  decode: (cause) => new SonarrDecodeError({ cause }),
-})
-
-export { provideTransport, type RequestOptions } from "@trugamr/kit"
+export const makeSonarrHttp = (config: SonarrConfig) =>
+  makeServarrHttp(config, {
+    request: (cause) => new SonarrRequestError({ cause }),
+    response: (status, cause) => new SonarrResponseError({ status, cause }),
+    decode: (cause) => new SonarrDecodeError({ cause }),
+  })

@@ -15,12 +15,17 @@ export const BaseUrl = Schema.String.check(Schema.isPattern(/^https?:\/\//)).pip
   ),
 )
 
+const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
+
 /**
  * The API key, stored as `Redacted` so it prints as `<redacted>` in logs, errors,
- * and `JSON.stringify`. Input stays a plain non-empty string; unwrap with
- * `Redacted.value` only at the request boundary.
+ * and `JSON.stringify`. Input is a non-empty string, plain or already `Redacted`
+ * (e.g. from `Config.Redacted`), so a caller never has to unwrap it to pass it in.
  */
-export const ApiKey = Schema.RedactedFromValue(Schema.String.check(Schema.isMinLength(1)))
+export const ApiKey = Schema.Union([
+  Schema.Redacted(NonEmptyString),
+  Schema.RedactedFromValue(NonEmptyString),
+])
 
 /**
  * The decoded config the HTTP engine reads: an absolute `baseUrl` and a redacted

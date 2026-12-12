@@ -1,4 +1,5 @@
-import { Effect } from "effect"
+import { Effect, Layer, Redacted } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
 import { Sonarr, SonarrDecodeError, SonarrRequestError, SonarrResponseError } from "../effect.js"
@@ -55,6 +56,33 @@ describe("Sonarr service — system.getStatus", () => {
     expect(status.appName).toBe("Sonarr")
   })
 
+  it("accepts an API key that is already Redacted", async () => {
+    let received: string | null = null
+    server.use(
+      http.get(statusUrl, ({ request }) => {
+        received = request.headers.get("x-api-key")
+        return HttpResponse.json(systemStatusFixture)
+      }),
+    )
+
+    successOf(
+      await runExit((client) => client.system.getStatus, {
+        baseUrl,
+        apiKey: Redacted.make(apiKey),
+      }),
+    )
+
+    expect(received).toBe(apiKey)
+  })
+
+  it("fails the layer with a typed SchemaError on invalid config", async () => {
+    const error = failureOf(
+      await runExit((client) => client.system.getStatus, { baseUrl: "sonarr.test", apiKey }),
+    )
+
+    expect(error).toMatchObject({ _tag: "SchemaError" })
+  })
+
   it("fails with a typed SonarrResponseError carrying the status code on a 401", async () => {
     server.use(http.get(statusUrl, () => new HttpResponse(null, { status: 401 })))
 
@@ -93,7 +121,9 @@ describe("Sonarr service — system.getStatus", () => {
     const aliased = await Effect.runPromise(
       Sonarr.pipe(
         Effect.map((sonarr) => sonarr.system.getStatus === sonarr.v3.system.getStatus),
-        Effect.provide(Sonarr.layer({ baseUrl, apiKey })),
+        Effect.provide(
+          Sonarr.layer({ baseUrl, apiKey }).pipe(Layer.provide(FetchHttpClient.layer)),
+        ),
       ),
     )
     expect(aliased).toBe(true)

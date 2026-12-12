@@ -1,5 +1,6 @@
 import { type Movie, Radarr, type RadarrService } from "@trugamr/radarr/effect"
-import { Cause, Effect, Exit, Option, Schema, SchemaAST } from "effect"
+import { Cause, Effect, Exit, Layer, Option, Schema, SchemaAST } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { http, HttpResponse } from "msw"
 import { setupServer } from "msw/node"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
@@ -38,7 +39,7 @@ const apiKey = "test-api-key"
 /** Absolute URL for a v3 API path on the mocked instance, e.g. `apiUrl("/movie")`. */
 const apiUrl = (path: string) => `${baseUrl}/api/v3${path}`
 const statusUrl = apiUrl("/system/status")
-const TestRadarr = Radarr.layer({ baseUrl, apiKey })
+const TestRadarr = Radarr.layer({ baseUrl, apiKey }).pipe(Layer.provide(FetchHttpClient.layer))
 
 const server = setupServer()
 

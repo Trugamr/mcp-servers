@@ -1,4 +1,5 @@
-import { Cause, Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Layer, Option } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { setupServer } from "msw/node"
 import { afterAll, afterEach, beforeAll } from "vitest"
 import { Radarr, type RadarrConfigInput, type RadarrService } from "../effect.js"
@@ -22,7 +23,11 @@ export const apiUrl = (path: string): string => `${baseUrl}${apiBase}${path}`
 export const runExit = <A, E>(
   build: (radarr: RadarrService) => Effect.Effect<A, E>,
   config: RadarrConfigInput = { baseUrl, apiKey },
-) => Effect.flatMap(Radarr, build).pipe(Effect.provide(Radarr.layer(config)), Effect.runPromiseExit)
+) =>
+  Effect.flatMap(Radarr, build).pipe(
+    Effect.provide(Radarr.layer(config).pipe(Layer.provide(FetchHttpClient.layer))),
+    Effect.runPromiseExit,
+  )
 
 /** Pull the success value out of an Exit, failing loudly with the cause otherwise. */
 export const successOf = <A, E>(exit: Exit.Exit<A, E>): A => {
