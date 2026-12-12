@@ -13,14 +13,15 @@ import {
   check,
   CursorPage,
   DeletedResource,
+  destructiveHints,
   equals,
   flag,
   handle,
+  handleDelete,
   handleList,
-  hints,
+  readonlyHints,
   ListResult,
   listQuery,
-  PageInput,
   range,
   requiredScope,
   scope,
@@ -29,17 +30,11 @@ import {
   text,
   textSet,
   ToolError,
+  writeHints,
 } from "@trugamr/mcp-kit"
 import { isPast, parseISO } from "date-fns"
 import { Effect, Order, Predicate, Schema, Struct } from "effect"
 import { Tool, Toolkit } from "effect/ai"
-
-export type { TextOperatorsValue } from "@trugamr/mcp-kit"
-
-// Every call reaches the one configured Sonarr instance, so no tool is open-world.
-const readonlyHints = hints({ readonly: true, destructive: false })
-const writeHints = hints({ readonly: false, destructive: false })
-const destructiveHints = hints({ readonly: false, destructive: true })
 
 // Lean list projection. Only the unbounded `seasons[]` block (per-season
 // statistics, which grows with the library) is dropped; full detail is available
@@ -204,11 +199,7 @@ const ListSeries = Tool.make("list_series", {
   description:
     "List series as lean summaries (including statistics and ratings); filter, sort, " +
     "and paginate (opaque cursor). Call get_series for the full per-season breakdown (seasons[]).",
-  parameters: Schema.Struct({
-    filter: Schema.optional(seriesQuery.filter),
-    sort: Schema.optional(seriesQuery.sort),
-    page: Schema.optional(PageInput),
-  }),
+  parameters: Schema.Struct(seriesQuery.parameters),
   success: CursorPage(SeriesSummary),
   failure: ToolError,
 }).annotateMerge(readonlyHints)
@@ -226,11 +217,8 @@ const ListEpisodes = Tool.make("list_episodes", {
     "and paginate (opaque cursor). filter['series.id'] is required and scopes the Sonarr " +
     "fetch (with optional filter['season.number']); the remaining filters narrow the " +
     "fetched episodes client-side.",
-  parameters: Schema.Struct({
-    filter: episodeQuery.filter,
-    sort: Schema.optional(episodeQuery.sort),
-    page: Schema.optional(PageInput),
-  }),
+  // `series.id` is required, so the filter itself is too.
+  parameters: Schema.Struct({ ...episodeQuery.parameters, filter: episodeQuery.filter }),
   success: CursorPage(EpisodeSummary),
   failure: ToolError,
 }).annotateMerge(readonlyHints)
@@ -318,7 +306,7 @@ export const listTags = (sonarr: SonarrService) => handleList(sonarr.tag.list)
 export const createTag = (sonarr: SonarrService, label: string) => handle(sonarr.tag.create(label))
 
 export const deleteTag = (sonarr: SonarrService, id: number) =>
-  handle(sonarr.tag.delete(id).pipe(Effect.as({ id })))
+  handleDelete(sonarr.tag.delete(id), id)
 
 export const listHealth = (sonarr: SonarrService) => handleList(sonarr.health.list)
 

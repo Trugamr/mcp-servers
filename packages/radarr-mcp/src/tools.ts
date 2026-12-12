@@ -15,19 +15,22 @@ import {
 import {
   CursorPage,
   DeletedResource,
+  destructiveHints,
   equals,
   flag,
   handle,
+  handleDelete,
   handleList,
   hints,
   ListResult,
   listQuery,
-  PageInput,
   range,
+  readonlyHints,
   sortBy,
   text,
   textSet,
   ToolError,
+  writeHints,
 } from "@trugamr/mcp-kit"
 import { Effect, Function, Order, Predicate, Schema, Struct } from "effect"
 import { Tool, Toolkit } from "effect/ai"
@@ -46,14 +49,8 @@ const GrabResult = Schema.Struct({
 
 // `openWorld` marks the tools that reach beyond the configured Radarr instance:
 // indexers (search, grab), the metadata provider (lookup, add).
-const readonlyHints = hints({ readonly: true, destructive: false })
-const searchHints = hints({ readonly: true, destructive: false, openWorld: true })
-const grabHints = hints({ readonly: false, destructive: false, openWorld: true })
-const addHints = hints({ readonly: false, destructive: false, openWorld: true })
-const removeHints = hints({ readonly: false, destructive: true })
-// A delete removes a resource Radarr (and the movies referencing it) may depend on.
-const writeHints = hints({ readonly: false, destructive: false })
-const deleteHints = hints({ readonly: false, destructive: true })
+const openWorldReadHints = hints({ readonly: true, destructive: false, openWorld: true })
+const openWorldWriteHints = hints({ readonly: false, destructive: false, openWorld: true })
 
 // ---- movie ----------------------------------------------------------------
 
@@ -263,11 +260,7 @@ const ListMovies = Tool.make("list_movies", {
     "List movies in the Radarr library as lean summaries; filter, sort, and paginate (opaque " +
     "cursor). Use this to resolve a movie title to its Radarr movie id before searching for " +
     "releases — Radarr can only search for a movie already in the library.",
-  parameters: Schema.Struct({
-    filter: Schema.optional(movieQuery.filter),
-    sort: Schema.optional(movieQuery.sort),
-    page: Schema.optional(PageInput),
-  }),
+  parameters: Schema.Struct(movieQuery.parameters),
   success: CursorPage(MovieSummary),
   failure: ToolError,
 }).annotateMerge(readonlyHints)
@@ -281,13 +274,11 @@ const SearchReleases = Tool.make("search_releases", {
     "Default order is Radarr's own ranking unless you pass sort.",
   parameters: Schema.Struct({
     movieId: Schema.Number,
-    filter: Schema.optional(releaseQuery.filter),
-    sort: Schema.optional(releaseQuery.sort),
-    page: Schema.optional(PageInput),
+    ...releaseQuery.parameters,
   }),
   success: CursorPage(Release),
   failure: ToolError,
-}).annotateMerge(searchHints)
+}).annotateMerge(openWorldReadHints)
 
 const GrabRelease = Tool.make("grab_release", {
   description:
@@ -307,17 +298,13 @@ const GrabRelease = Tool.make("grab_release", {
   }),
   success: GrabResult,
   failure: ToolError,
-}).annotateMerge(grabHints)
+}).annotateMerge(openWorldWriteHints)
 
 const ListQueue = Tool.make("list_queue", {
   description:
     "List the Radarr download queue — grabs in flight on the download client; filter, sort, and " +
     "paginate. Use after grab_release to confirm a download started.",
-  parameters: Schema.Struct({
-    filter: Schema.optional(queueQuery.filter),
-    sort: Schema.optional(queueQuery.sort),
-    page: Schema.optional(PageInput),
-  }),
+  parameters: Schema.Struct(queueQuery.parameters),
   success: CursorPage(QueueItem),
   failure: ToolError,
 }).annotateMerge(readonlyHints)
@@ -331,7 +318,7 @@ const LookupMovie = Tool.make("lookup_movie", {
   parameters: Schema.Struct({ term: Schema.String }),
   success: ListResult(MovieLookupSummary),
   failure: ToolError,
-}).annotateMerge(searchHints)
+}).annotateMerge(openWorldReadHints)
 
 const AddMovie = Tool.make("add_movie", {
   description:
@@ -359,7 +346,7 @@ const AddMovie = Tool.make("add_movie", {
   }),
   success: MovieSummary,
   failure: ToolError,
-}).annotateMerge(addHints)
+}).annotateMerge(openWorldWriteHints)
 
 const RemoveMovie = Tool.make("remove_movie", {
   description: "Remove a movie from the library by its Radarr movie id. Echoes the removed id.",
@@ -380,7 +367,7 @@ const RemoveMovie = Tool.make("remove_movie", {
   }),
   success: DeletedResource,
   failure: ToolError,
-}).annotateMerge(removeHints)
+}).annotateMerge(destructiveHints)
 
 const ListQualityProfiles = Tool.make("list_quality_profiles", {
   description:
@@ -428,7 +415,7 @@ const DeleteQualityProfile = Tool.make("delete_quality_profile", {
   parameters: Schema.Struct({ id: Schema.Number }),
   success: DeletedResource,
   failure: ToolError,
-}).annotateMerge(deleteHints)
+}).annotateMerge(destructiveHints)
 
 const ListLanguages = Tool.make("list_languages", {
   description:
@@ -486,15 +473,13 @@ export const lookupMovie = (radarr: RadarrService, term: string) =>
 export const addMovie = (radarr: RadarrService, input: MovieAddArguments) =>
   handle(radarr.movie.add(input).pipe(Effect.map(toMovieSummary)))
 
-/** Remove a movie, echoing the id back since the SDK call is void. */
 export const removeMovie = (radarr: RadarrService, input: MovieRemoveArguments) =>
-  handle(
-    radarr.movie
-      .remove(input.id, {
-        deleteFiles: input.deleteFiles,
-        addImportListExclusion: input.addImportListExclusion,
-      })
-      .pipe(Effect.as({ id: input.id })),
+  handleDelete(
+    radarr.movie.remove(input.id, {
+      deleteFiles: input.deleteFiles,
+      addImportListExclusion: input.addImportListExclusion,
+    }),
+    input.id,
   )
 
 export const listQualityProfiles = (radarr: RadarrService) =>
@@ -509,9 +494,8 @@ export const createQualityProfile = (radarr: RadarrService, profile: QualityProf
 export const updateQualityProfile = (radarr: RadarrService, input: QualityProfileUpdateArguments) =>
   handle(radarr.qualityProfile.update(input.id, input.profile))
 
-/** Delete a quality profile, echoing the id back since the SDK call is void. */
 export const deleteQualityProfile = (radarr: RadarrService, id: number) =>
-  handle(radarr.qualityProfile.remove(id).pipe(Effect.as({ id })))
+  handleDelete(radarr.qualityProfile.remove(id), id)
 
 export const listLanguages = (radarr: RadarrService) => handleList(radarr.language.list)
 

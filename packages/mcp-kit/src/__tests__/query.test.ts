@@ -1,16 +1,6 @@
 import { Effect, Exit, Order, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import {
-  check,
-  equals,
-  type ListArguments,
-  listQuery,
-  range,
-  requiredScope,
-  sortBy,
-  text,
-  textSet,
-} from "../query.js"
+import { check, equals, listQuery, range, requiredScope, sortBy, text, textSet } from "../query.js"
 
 interface Item {
   readonly id: number
@@ -36,7 +26,7 @@ const ranked = listQuery<Item>()({
   },
   sort: { title: sortBy(Order.mapInput(Order.String, (item: Item) => item.title.toLowerCase())) },
 })
-type RankedArguments = ListArguments<typeof ranked.filter.Type, "title">
+type RankedArguments = Parameters<typeof ranked.run>[1]
 
 const run = (parameters: RankedArguments, source = Effect.succeed(items)) =>
   Effect.runPromiseExit(ranked.run(source, parameters, (item) => item.id))

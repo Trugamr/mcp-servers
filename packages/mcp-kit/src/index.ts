@@ -6,14 +6,10 @@
 export {
   check,
   CursorPage,
-  type Direction,
   equals,
-  type Field,
   flag,
   InvalidCursor,
-  type ListArguments,
   listQuery,
-  PageInput,
   range,
   requiredScope,
   scope,
@@ -25,10 +21,13 @@ export {
 } from "./query.js"
 export {
   DeletedResource,
+  destructiveHints,
   handle,
+  handleDelete,
   handleList,
   hints,
   ListResult,
-  type TaggedFailure,
+  readonlyHints,
   ToolError,
+  writeHints,
 } from "./tool.js"

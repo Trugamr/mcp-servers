@@ -1,3 +1,4 @@
+import type { TextOperatorsValue } from "@trugamr/mcp-kit"
 import { type Episode, type Series, Sonarr, type SonarrService } from "@trugamr/sonarr/effect"
 import { Cause, Effect, Exit, Layer, Option, Schema, SchemaAST } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -12,7 +13,6 @@ import {
   listEpisodes,
   listSeries,
   SonarrToolkit,
-  type TextOperatorsValue,
 } from "../tools.js"
 import { episodeFixture } from "./fixtures/episode.js"
 import { seriesFixture } from "./fixtures/series.js"

@@ -32,9 +32,19 @@ export const hints = (annotations: {
     Context.add(Tool.OpenWorld, annotations.openWorld ?? false),
   )
 
+export const readonlyHints = hints({ readonly: true, destructive: false })
+export const writeHints = hints({ readonly: false, destructive: false })
+export const destructiveHints = hints({ readonly: false, destructive: true })
+
 /** Run an operation, surfacing its typed failure as the tool-error shape. */
 export const handle = <A, E extends TaggedFailure, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.mapError((error) => ({ _tag: error._tag, message: error.message })))
+
+/** Run a void delete, echoing `{ id }` as its result. */
+export const handleDelete = <E extends TaggedFailure, R>(
+  effect: Effect.Effect<void, E, R>,
+  id: number,
+) => handle(Effect.as(effect, { id }))
 
 /** Run a list operation, wrapping the (optionally projected) rows as `{ items }`. */
 export const handleList: {
