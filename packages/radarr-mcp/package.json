@@ -40,6 +40,7 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
+    "@trugamr/mcp-kit": "workspace:*",
     "@trugamr/testkit": "workspace:*"
   }
 }

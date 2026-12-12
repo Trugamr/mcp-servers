@@ -7,4 +7,7 @@ export default defineConfig({
   dts: false,
   target: "node24",
   clean: true,
+  // `@trugamr/mcp-kit` is a source-only internal package, bundled so the published server
+  // carries no dependency on it.
+  deps: { alwaysBundle: ["@trugamr/mcp-kit"] },
 })

@@ -14,7 +14,7 @@ A library-first monorepo wrapping daily-use apps (Sonarr, the rest of the \*arr 
 | [`@trugamr/sonarr`](./packages/sonarr) | Typed Sonarr API SDK |
 | [`@trugamr/radarr`](./packages/radarr) | Typed Radarr API SDK |
 
-Internal, unpublished packages back these: [`@trugamr/kit`](./packages/kit) is the shared runtime SDK core (the HTTP request engine, config schemas, and schema helpers each SDK builds on), and [`@trugamr/testkit`](./packages/testkit) is the source-only test scaffolding (Testcontainers fixtures and an MCP JSON-RPC client).
+Internal, unpublished packages back these: [`@trugamr/kit`](./packages/kit) is the shared runtime SDK core (the HTTP request engine, config schemas, and schema helpers each SDK builds on), [`@trugamr/mcp-kit`](./packages/mcp-kit) is the MCP servers' shared tool plumbing (tool-error and envelope schemas, safety hints, and the filter / sort / cursor-page query layer), and [`@trugamr/testkit`](./packages/testkit) is the source-only test scaffolding (Testcontainers fixtures and an MCP JSON-RPC client).
 
 ## Getting started
 
