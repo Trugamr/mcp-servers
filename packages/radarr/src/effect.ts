@@ -1,9 +1,9 @@
 /**
  * Radarr SDK — Effect surface, the package's only public entry. Build the client
- * with `Radarr.layer(config)`, provide it once, then read it from context
- * (`yield* Radarr`) so Effect consumers — like the MCP adapter — compose
- * operations natively. The bare `@trugamr/radarr` entry is reserved for a Promise
- * surface layered over this one later.
+ * with `Radarr.layer(config)` over an `HttpClient`, provide it once, then read it
+ * from context (`yield* Radarr`) so Effect consumers — like the MCP adapter —
+ * compose operations natively. The bare `@trugamr/radarr` entry is reserved for a
+ * Promise surface layered over this one later.
  */
 export { Radarr } from "./internal/client.js"
 export type { RadarrService, RadarrV3Api } from "./internal/client.js"

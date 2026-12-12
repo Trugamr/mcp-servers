@@ -42,11 +42,12 @@ SONARR_BASE_URL=http://localhost:8989 SONARR_API_KEY=... pnpm test:integration
 
 ## Usage
 
-Build the client layer with `Sonarr.layer(config)`, provide it once, then read the client from context and compose operations natively:
+Build the client layer with `Sonarr.layer(config)` over an `HttpClient` (here `fetch`), provide it once, then read the client from context and compose operations natively. `apiKey` may be a plain string or a `Redacted` one (e.g. from `Config.Redacted`):
 
 ```ts
 import { Sonarr } from "@trugamr/sonarr/effect"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
 
 const program = Effect.gen(function* () {
   const sonarr = yield* Sonarr
@@ -55,7 +56,11 @@ const program = Effect.gen(function* () {
 })
 
 program.pipe(
-  Effect.provide(Sonarr.layer({ baseUrl: "http://localhost:8989", apiKey: "..." })),
+  Effect.provide(
+    Sonarr.layer({ baseUrl: "http://localhost:8989", apiKey: "..." }).pipe(
+      Layer.provide(FetchHttpClient.layer),
+    ),
+  ),
   Effect.runPromise,
 )
 ```

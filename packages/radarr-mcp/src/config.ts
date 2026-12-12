@@ -1,12 +1,12 @@
 import { Radarr } from "@trugamr/radarr/effect"
-import { Config, Effect, Layer, Redacted } from "effect"
+import { Config, Effect, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
 
 /**
- * The Radarr client, built from `RADARR_BASE_URL` / `RADARR_API_KEY`. The API key
- * is read with `Config.Redacted` and unwrapped at the SDK boundary, which re-wraps
- * it as `Redacted` for storage — that stored form is what keeps it out of logs and
- * errors. Missing or malformed values fail the layer, so the server refuses to
- * start rather than failing on the first call.
+ * The Radarr client, built from `RADARR_BASE_URL` / `RADARR_API_KEY` over the `fetch`
+ * transport. The API key stays `Redacted` from `Config.Redacted` into the SDK, so it
+ * never appears in logs or errors. Missing or malformed values fail the layer, so the
+ * server refuses to start rather than failing on the first call.
  */
 export const RadarrLive = Layer.unwrap(
   Effect.gen(function* () {
@@ -15,6 +15,6 @@ export const RadarrLive = Layer.unwrap(
     const apiKey = yield* Config.Redacted("RADARR_API_KEY")
     // baseUrl is a plain URL, safe to log; the API key stays redacted and is never logged.
     yield* Effect.logInfo(`Loaded Radarr configuration (baseUrl=${baseUrl})`)
-    return Radarr.layer({ baseUrl, apiKey: Redacted.value(apiKey) })
+    return Radarr.layer({ baseUrl, apiKey })
   }),
-)
+).pipe(Layer.provide(FetchHttpClient.layer))

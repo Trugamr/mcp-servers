@@ -1,6 +1,5 @@
 import { Schema } from "effect"
-import type { SonarrConfig } from "./config.js"
-import { getJson, provideTransport } from "./http.js"
+import type { SonarrHttp } from "./http.js"
 import { Episode } from "./schemas/episode.js"
 import { apiBase } from "./version.js"
 
@@ -20,9 +19,7 @@ export interface EpisodeListParameters {
  * optionally narrowed to one season. `seriesId` is required by Sonarr; an
  * omitted `seasonNumber` is dropped from the query string.
  */
-export const list = (config: SonarrConfig, parameters: EpisodeListParameters) =>
-  provideTransport(
-    getJson(config, EpisodeArray, basePath, {
-      urlParams: { seriesId: parameters.seriesId, seasonNumber: parameters.seasonNumber },
-    }),
-  )
+export const list = (http: SonarrHttp, parameters: EpisodeListParameters) =>
+  http.getJson(EpisodeArray, basePath, {
+    urlParams: { seriesId: parameters.seriesId, seasonNumber: parameters.seasonNumber },
+  })

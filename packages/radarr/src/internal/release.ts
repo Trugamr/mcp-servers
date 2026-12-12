@@ -1,6 +1,5 @@
 import { Schema } from "effect"
-import type { RadarrConfig } from "./config.js"
-import { getJson, provideTransport, sendJsonVoid } from "./http.js"
+import type { RadarrHttp } from "./http.js"
 import { Release } from "./schemas/release.js"
 import { apiBase } from "./version.js"
 
@@ -17,13 +16,13 @@ export interface ReleaseGrab {
  * already in the library, returning the candidate releases. Empty when no indexers
  * are configured (or none have results). Slow: this hits external indexers live.
  */
-export const search = (config: RadarrConfig, movieId: number) =>
-  provideTransport(getJson(config, Schema.Array(Release), basePath, { urlParams: { movieId } }))
+export const search = (http: RadarrHttp, movieId: number) =>
+  http.getJson(Schema.Array(Release), basePath, { urlParams: { movieId } })
 
 /**
  * `POST /api/v3/release` — grab a release (identified by `guid` + `indexerId` from a
  * prior `search`) and hand it to the download client. Radarr returns no body to rely
  * on, so this resolves to void; the download then appears in `GET /api/v3/queue`.
  */
-export const grab = (config: RadarrConfig, body: ReleaseGrab) =>
-  provideTransport(sendJsonVoid(config, "post", basePath, body))
+export const grab = (http: RadarrHttp, body: ReleaseGrab) =>
+  http.sendJsonVoid("post", basePath, body)

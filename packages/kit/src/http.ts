@@ -1,9 +1,9 @@
 import { Effect, Redacted, type Schema } from "effect"
 import {
-  FetchHttpClient,
   HttpBody,
   HttpClient,
   type HttpClientError,
+  HttpClientRequest,
   HttpClientResponse,
   type UrlParams,
 } from "effect/http"
@@ -31,36 +31,73 @@ export interface RequestOptions {
   readonly urlParams?: UrlParams.Input | undefined
 }
 
+/**
+ * The verbs bound to one instance. Paths are relative to `baseUrl` (e.g.
+ * `/api/v3/movie`), every request carries the API key, and every outcome lands in
+ * the SDK's error channel `E`: a non-2xx status always fails, so no verb can skip
+ * the status check.
+ */
+export interface ServarrHttp<E> {
+  /** GET and decode the JSON body with `schema`. */
+  readonly getJson: <A>(
+    schema: Schema.Decoder<A>,
+    path: string,
+    options?: RequestOptions,
+  ) => Effect.Effect<A, E>
+  /** POST/PUT a JSON `body` and decode the JSON response with `schema`. */
+  readonly sendJson: <A>(
+    method: "post" | "put",
+    schema: Schema.Decoder<A>,
+    path: string,
+    body: unknown,
+    options?: RequestOptions,
+  ) => Effect.Effect<A, E>
+  /** POST/PUT a JSON `body` whose response has no body (e.g. Radarr's grab 201s empty). */
+  readonly sendJsonVoid: (
+    method: "post" | "put",
+    path: string,
+    body: unknown,
+    options?: RequestOptions,
+  ) => Effect.Effect<void, E>
+  /** DELETE a resource; Servarr answers success with an empty body. */
+  readonly del: (path: string, options?: RequestOptions) => Effect.Effect<void, E>
+}
+
+const urlParametersOf = (options?: RequestOptions) => ({ urlParams: options?.urlParams })
+
+const ignoreBody = () => Effect.void
+
+const withBody = (method: "post" | "put", path: string, body: unknown, options?: RequestOptions) =>
+  (method === "post" ? HttpClientRequest.post : HttpClientRequest.put)(path, {
+    ...urlParametersOf(options),
+    body: HttpBody.jsonUnsafe(body),
+  })
+
 const isRequestReason = (reason: HttpClientError.HttpClientErrorReason): boolean =>
   reason._tag === "TransportError" ||
   reason._tag === "EncodeError" ||
   reason._tag === "InvalidUrlError"
 
-/** The `X-Api-Key` header. Unwraps the `Redacted` key only here, at the request boundary. */
-const apiKeyHeader = (config: ServarrRequestConfig) => ({
-  "X-Api-Key": Redacted.value(config.apiKey),
-})
-
 /**
- * Build the verb helpers bound to one SDK's branded errors. The shared request
- * core funnels every request's transport, non-2xx, and decoding outcomes into that
- * SDK's typed error channel, so the failure contract is identical regardless of
- * method and no verb can forget the status check. Each helper declares its
- * `HttpClient` requirement rather than baking in a transport; discharge it at the
- * edge with `provideTransport`.
+ * Bind the verbs to one instance over the `HttpClient` in context. The key is
+ * unwrapped per request rather than captured, so the client holds it only as
+ * `Redacted`; Effect's `Headers` also redacts `X-Api-Key` when a request is logged.
  */
-export const makeHttp = <RequestError, ResponseError, DecodeError>(
+export const makeServarrHttp = <RequestError, ResponseError, DecodeError>(
+  config: ServarrRequestConfig,
   errors: HttpErrors<RequestError, ResponseError, DecodeError>,
-) => {
-  type Error = RequestError | ResponseError | DecodeError
-
+): Effect.Effect<
+  ServarrHttp<RequestError | ResponseError | DecodeError>,
+  never,
+  HttpClient.HttpClient
+> => {
   /**
    * A request-side `HttpClientError` (transport, encode, invalid URL) never reached the
    * instance; any other reason is a body the client couldn't read.
    */
-  const mapPlatformErrors = <A, R>(
-    effect: Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError, R>,
-  ): Effect.Effect<A, RequestError | DecodeError, R> =>
+  const mapPlatformErrors = <A>(
+    effect: Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError>,
+  ): Effect.Effect<A, RequestError | DecodeError> =>
     effect.pipe(
       Effect.catchTags({
         HttpClientError: (cause) =>
@@ -69,112 +106,43 @@ export const makeHttp = <RequestError, ResponseError, DecodeError>(
       }),
     )
 
-  /** Fail with a typed response error when the instance responds with a non-2xx status. */
-  const ensureSuccess = (response: HttpClientResponse.HttpClientResponse) =>
-    response.status >= 400 ? Effect.fail(errors.response(response.status, response)) : Effect.void
-
-  /**
-   * The shared request core: `send` the request, fail on a non-2xx status, then
-   * `decode` the response — every outcome funneled into the branded error channel
-   * and the response scope closed. Centralizing the status check here means no verb
-   * can forget it.
-   */
-  const request = <A>(
-    send: (
-      client: HttpClient.HttpClient,
-    ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>,
-    decode: (
-      response: HttpClientResponse.HttpClientResponse,
-    ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError>,
-  ): Effect.Effect<A, Error, HttpClient.HttpClient> =>
-    Effect.gen(function* () {
-      const client = yield* HttpClient.HttpClient
-      const response = yield* mapPlatformErrors(send(client))
-      yield* ensureSuccess(response)
-      return yield* mapPlatformErrors(decode(response))
-    })
-
-  /** GET against the instance and decode the JSON body with `schema`. */
-  const getJson = <A>(
-    config: ServarrRequestConfig,
-    schema: Schema.Decoder<A>,
-    path: string,
-    options?: RequestOptions,
-  ): Effect.Effect<A, Error, HttpClient.HttpClient> =>
-    request(
-      (client) =>
-        client.get(`${config.baseUrl}${path}`, {
-          headers: apiKeyHeader(config),
-          urlParams: options?.urlParams,
-        }),
-      HttpClientResponse.schemaBodyJson(schema),
+  return Effect.gen(function* () {
+    const client = (yield* HttpClient.HttpClient).pipe(
+      HttpClient.mapRequest((request) =>
+        request.pipe(
+          HttpClientRequest.prependUrl(config.baseUrl),
+          HttpClientRequest.setHeader("X-Api-Key", Redacted.value(config.apiKey)),
+        ),
+      ),
     )
 
-  /** POST/PUT a JSON `body` and decode the JSON response with `schema`. */
-  const sendJson = <A>(
-    config: ServarrRequestConfig,
-    method: "post" | "put",
-    schema: Schema.Decoder<A>,
-    path: string,
-    body: unknown,
-    options?: RequestOptions,
-  ): Effect.Effect<A, Error, HttpClient.HttpClient> =>
-    request(
-      (client) =>
-        client[method](`${config.baseUrl}${path}`, {
-          headers: apiKeyHeader(config),
-          urlParams: options?.urlParams,
-          body: HttpBody.jsonUnsafe(body),
-        }),
-      HttpClientResponse.schemaBodyJson(schema),
-    )
+    const execute = <A>(
+      request: HttpClientRequest.HttpClientRequest,
+      decode: (
+        response: HttpClientResponse.HttpClientResponse,
+      ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError>,
+    ) =>
+      Effect.gen(function* () {
+        const response = yield* mapPlatformErrors(client.execute(request))
+        if (response.status >= 400) {
+          return yield* Effect.fail(errors.response(response.status, response))
+        }
+        return yield* mapPlatformErrors(decode(response))
+      })
 
-  /**
-   * POST/PUT a JSON `body` when the instance returns no body to decode (e.g. Radarr's
-   * release grab, which 201s empty). A non-2xx status still fails through the typed
-   * error contract; the empty 2xx body is ignored rather than parsed.
-   */
-  const sendJsonVoid = (
-    config: ServarrRequestConfig,
-    method: "post" | "put",
-    path: string,
-    body: unknown,
-    options?: RequestOptions,
-  ): Effect.Effect<void, Error, HttpClient.HttpClient> =>
-    request(
-      (client) =>
-        client[method](`${config.baseUrl}${path}`, {
-          headers: apiKeyHeader(config),
-          urlParams: options?.urlParams,
-          body: HttpBody.jsonUnsafe(body),
-        }),
-      () => Effect.void,
-    )
-
-  /**
-   * DELETE a resource. Servarr returns an empty body on success, so nothing is
-   * decoded; a non-2xx status still fails through the typed error contract.
-   */
-  const del = (
-    config: ServarrRequestConfig,
-    path: string,
-    options?: RequestOptions,
-  ): Effect.Effect<void, Error, HttpClient.HttpClient> =>
-    request(
-      (client) =>
-        client.del(`${config.baseUrl}${path}`, {
-          headers: apiKeyHeader(config),
-          urlParams: options?.urlParams,
-        }),
-      () => Effect.void,
-    )
-
-  return { getJson, sendJson, sendJsonVoid, del } as const
+    const http: ServarrHttp<RequestError | ResponseError | DecodeError> = {
+      getJson: (schema, path, options) =>
+        execute(
+          HttpClientRequest.get(path, urlParametersOf(options)),
+          HttpClientResponse.schemaBodyJson(schema),
+        ),
+      sendJson: (method, schema, path, body, options) =>
+        execute(withBody(method, path, body, options), HttpClientResponse.schemaBodyJson(schema)),
+      sendJsonVoid: (method, path, body, options) =>
+        execute(withBody(method, path, body, options), ignoreBody),
+      del: (path, options) =>
+        execute(HttpClientRequest.delete(path, urlParametersOf(options)), ignoreBody),
+    }
+    return http
+  })
 }
-
-/**
- * Provide the default `fetch` transport so an operation becomes fully provided for
- * its HTTP-client requirement. The single binding point for the HTTP client — swap
- * it for a configured client layer when one lands.
- */
-export const provideTransport = Effect.provide(FetchHttpClient.layer)

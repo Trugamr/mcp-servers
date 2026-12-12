@@ -1,10 +1,11 @@
 import { injectSonarr } from "@trugamr/testkit/sonarr"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { Sonarr, type SonarrService } from "../../effect.js"
 
 // The live instance resolved by the global setup — either the booted container or
 // the one supplied via SONARR_BASE_URL / SONARR_API_KEY.
-const LiveSonarr = Sonarr.layer(injectSonarr())
+const LiveSonarr = Sonarr.layer(injectSonarr()).pipe(Layer.provide(FetchHttpClient.layer))
 
 /**
  * Resolve a client operation against the live instance to an Exit, so each test

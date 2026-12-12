@@ -1,8 +1,10 @@
-import { Context, type Effect, Layer } from "effect"
-import { decodeConfig, type SonarrConfig, type SonarrConfigInput } from "./config.js"
+import { Context, Effect, Layer, type Schema } from "effect"
+import type { HttpClient } from "effect/http"
+import { decodeConfig, type SonarrConfigInput } from "./config.js"
 import * as diskSpace from "./disk-space.js"
 import * as episode from "./episode.js"
 import type { SonarrError } from "./errors.js"
+import { makeSonarrHttp, type SonarrHttp } from "./http.js"
 import * as health from "./health.js"
 import * as qualityProfile from "./quality-profile.js"
 import * as rootFolder from "./root-folder.js"
@@ -62,50 +64,58 @@ export interface SonarrService extends SonarrV3Api {
   readonly v3: SonarrV3Api
 }
 
-const makeV3 = (config: SonarrConfig): SonarrV3Api => ({
+const makeV3 = (http: SonarrHttp): SonarrV3Api => ({
   system: {
-    getStatus: getStatus(config),
+    getStatus: getStatus(http),
   },
   series: {
-    list: series.list(config),
-    get: (id) => series.get(config, id),
+    list: series.list(http),
+    get: (id) => series.get(http, id),
   },
   episode: {
-    list: (parameters) => episode.list(config, parameters),
+    list: (parameters) => episode.list(http, parameters),
   },
   qualityProfile: {
-    list: qualityProfile.list(config),
+    list: qualityProfile.list(http),
   },
   rootFolder: {
-    list: rootFolder.list(config),
-    add: (path) => rootFolder.add(config, path),
-    delete: (id) => rootFolder.remove(config, id),
+    list: rootFolder.list(http),
+    add: (path) => rootFolder.add(http, path),
+    delete: (id) => rootFolder.remove(http, id),
   },
   tag: {
-    list: tag.list(config),
-    create: (label) => tag.create(config, label),
-    delete: (id) => tag.remove(config, id),
+    list: tag.list(http),
+    create: (label) => tag.create(http, label),
+    delete: (id) => tag.remove(http, id),
   },
   health: {
-    list: health.list(config),
+    list: health.list(http),
   },
   diskSpace: {
-    list: diskSpace.list(config),
+    list: diskSpace.list(http),
   },
 })
 
-const make = (config: SonarrConfig): SonarrService => {
-  const v3 = makeV3(config)
+const make = (http: SonarrHttp): SonarrService => {
+  const v3 = makeV3(http)
   const latest = v3 // the one place "latest" is defined; the flat members mirror it
   return { ...latest, v3 }
 }
 
 /**
- * The Sonarr client as an Effect service. Provide `Sonarr.layer(config)` once,
- * then read the client from context with `yield* Sonarr` — the idiomatic
- * alternative to threading config through every call.
+ * The Sonarr client as an Effect service. Provide `Sonarr.layer(config)` once, with an
+ * `HttpClient` underneath (e.g. `FetchHttpClient.layer`), then read the client from
+ * context with `yield* Sonarr`. Invalid config fails the layer with a `SchemaError`.
  */
 export class Sonarr extends Context.Service<Sonarr, SonarrService>()("@trugamr/sonarr/Sonarr") {
-  static readonly layer = (config: SonarrConfigInput): Layer.Layer<Sonarr> =>
-    Layer.sync(Sonarr, () => make(decodeConfig(config)))
+  static readonly layer = (
+    config: SonarrConfigInput,
+  ): Layer.Layer<Sonarr, Schema.SchemaError, HttpClient.HttpClient> =>
+    Layer.effect(
+      Sonarr,
+      Effect.gen(function* () {
+        const http = yield* makeSonarrHttp(yield* decodeConfig(config))
+        return make(http)
+      }),
+    )
 }
