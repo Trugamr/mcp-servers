@@ -63,13 +63,11 @@ export interface ServarrHttp<E> {
   readonly del: (path: string, options?: RequestOptions) => Effect.Effect<void, E>
 }
 
-const urlParametersOf = (options?: RequestOptions) => ({ urlParams: options?.urlParams })
-
 const ignoreBody = () => Effect.void
 
 const withBody = (method: "post" | "put", path: string, body: unknown, options?: RequestOptions) =>
   (method === "post" ? HttpClientRequest.post : HttpClientRequest.put)(path, {
-    ...urlParametersOf(options),
+    ...options,
     body: HttpBody.jsonUnsafe(body),
   })
 
@@ -132,16 +130,12 @@ export const makeServarrHttp = <RequestError, ResponseError, DecodeError>(
 
     const http: ServarrHttp<RequestError | ResponseError | DecodeError> = {
       getJson: (schema, path, options) =>
-        execute(
-          HttpClientRequest.get(path, urlParametersOf(options)),
-          HttpClientResponse.schemaBodyJson(schema),
-        ),
+        execute(HttpClientRequest.get(path, options), HttpClientResponse.schemaBodyJson(schema)),
       sendJson: (method, schema, path, body, options) =>
         execute(withBody(method, path, body, options), HttpClientResponse.schemaBodyJson(schema)),
       sendJsonVoid: (method, path, body, options) =>
         execute(withBody(method, path, body, options), ignoreBody),
-      del: (path, options) =>
-        execute(HttpClientRequest.delete(path, urlParametersOf(options)), ignoreBody),
+      del: (path, options) => execute(HttpClientRequest.delete(path, options), ignoreBody),
     }
     return http
   })

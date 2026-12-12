@@ -2,12 +2,7 @@ import { ApiKey, BaseUrl } from "@trugamr/kit"
 import { type Effect, Schema } from "effect"
 
 export const RadarrConfig = Schema.Struct({
-  // Absolute http(s); trailing slashes stripped during decode so joined request
-  // paths never double up. See `@trugamr/kit`.
   baseUrl: BaseUrl,
-  // Stored as `Redacted` so the key prints as `<redacted>` in logs, errors, and
-  // `JSON.stringify`. Input is a plain or already-`Redacted` string; unwrapped only
-  // at the request boundary. See `@trugamr/kit`.
   apiKey: ApiKey,
 })
 
