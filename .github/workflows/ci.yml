@@ -3,8 +3,11 @@ name: CI
 # Run the full check suite on every pull request. These are the contexts branch protection requires
 # before a PR can merge. Pushes to main don't run here — release.yml runs the same checks.yml as a
 # publish gate, so a separate main run would be redundant.
+#
+# `workflow_dispatch` lets release.yml run this on the Version PR, whose GITHUB_TOKEN push can't.
 on:
   pull_request:
+  workflow_dispatch:
 
 # Cancel superseded runs on the same ref to save minutes.
 concurrency:

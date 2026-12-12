@@ -21,6 +21,9 @@ Pick the affected packages, choose `patch` / `minor` / `major`, and write a one-
 ## The release flow
 
 1. **Merge a PR carrying changesets to `main`.** `release.yml` opens (or updates) a **"Version Packages"** PR that applies every pending changeset: it bumps versions, writes each package's `CHANGELOG.md`, and deletes the consumed changeset files.
+
+   That PR's branch is pushed with `GITHUB_TOKEN`, and GitHub never starts workflows from that token's events, so `pull_request` CI wouldn't run and the required checks would never report. `release.yml` therefore dispatches `ci.yml` (`workflow_dispatch`, the one event exempt from that rule) on the branch after each update, and the same `Checks / …` contexts report on the PR's head commit.
+
 2. **Merge the "Version Packages" PR when you're ready to ship.** That merge builds the packages, publishes them to npm, tags the release (`@trugamr/sonarr@x.y.z`, `@trugamr/radarr@x.y.z`, `@trugamr/sonarr-mcp@x.y.z`, `@trugamr/radarr-mcp@x.y.z`), creates GitHub Releases from the changelog, and — in the same workflow run — builds and pushes each MCP server's image.
 
 Sit on the Version Packages PR to batch several merges into one release; merge it to ship.
