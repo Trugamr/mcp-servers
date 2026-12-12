@@ -11,10 +11,11 @@ on:
   push:
     branches: [main]
 
-# Open/update the Version PR, push tags, and create Releases.
+# Open/update the Version PR, push tags, create Releases, and dispatch CI on the Version PR.
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 # Never cancel a release mid-flight.
 concurrency:
@@ -52,25 +53,37 @@ jobs:
 
       - name: Create Version PR or publish release
         id: changesets
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
-          version: pnpm version-packages # applies changesets -> the "Version Packages" PR
-          publish: pnpm release # once that PR merges: build, publish to npm, and tag the release
+          # Both scripts run the Changesets CLI outside Turbo, so the action's CHANGESETS_OUTPUT env
+          # var reaches `changeset publish`, which reports the published packages through it.
+          version-script: pnpm version-packages # applies changesets -> the "Version Packages" PR
+          publish-script: pnpm release # once that PR merges: build, publish to npm, and tag the release
           # Conventional-commit title/message so the squash-merge lands as `chore: …` on main.
-          title: "chore: version packages"
-          commit: "chore: version packages"
+          pr-title: "chore: version packages"
+          commit-message: "chore: version packages"
         env:
+          # Read by @changesets/changelog-github; the action itself uses its `github-token` input.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }} # npm publish auth (granular automation token)
+
+      # GITHUB_TOKEN pushes don't start workflows but `workflow_dispatch` does, so dispatch CI on the
+      # Version PR branch to report its required checks.
+      - name: Run CI on the Version PR
+        if: steps.changesets.outputs.pr-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: changeset-release/${{ github.ref_name }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
 
       - name: Build the image matrix (one entry per MCP server)
         id: matrix
         uses: actions/github-script@v9
         env:
-          PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
+          PUBLISHED: ${{ steps.changesets.outputs.published-packages }}
         with:
           script: |
-            // `publishedPackages` is what this run published ([{ name, version }, ...]); it's
+            // `published-packages` is what this run published ([{ name, version }, ...]); it's
             // empty on a non-release push. Emit one entry per MCP: the version this run published
             // for it, or "" for an edge build when it wasn't part of this release. The scoped npm
             // name is the short name under @trugamr, so one list drives both.
