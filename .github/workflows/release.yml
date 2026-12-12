@@ -65,7 +65,7 @@ jobs:
 
       - name: Build the image matrix (one entry per MCP server)
         id: matrix
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
         with:

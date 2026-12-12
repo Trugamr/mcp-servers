@@ -1,2 +1,15 @@
 packages:
   - "packages/*"
+
+# Fail an install on a Node version outside a package's `engines` range.
+engineStrict: true
+
+# Dependencies allowed (true) or explicitly denied (false) to run install scripts.
+allowBuilds:
+  lefthook: true
+  "@parcel/watcher": false
+  cpu-features: false
+  msgpackr-extract: false
+  msw: false
+  protobufjs: false
+  ssh2: false

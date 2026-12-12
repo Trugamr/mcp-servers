@@ -24,7 +24,7 @@ describe("Radarr service — movie", () => {
   })
 
   it("gets a movie by id, interpolating it into the path", async () => {
-    // Registered only for `/movie/5`; onUnhandledRequest: "error" catches wrong paths.
+    // Registered only for `/movie/5`; onUnhandledFrame: "error" catches wrong paths.
     server.use(http.get(`${movieUrl}/5`, () => HttpResponse.json({ ...movieFixture, id: 5 })))
 
     const movie = successOf(await runExit((radarr) => radarr.movie.get(5)))

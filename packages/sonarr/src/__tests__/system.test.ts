@@ -43,7 +43,7 @@ describe("Sonarr service — system.getStatus", () => {
 
   it("normalizes a trailing slash in baseUrl so the request path stays clean", async () => {
     // The handler is registered for `statusUrl` (single slash). With
-    // `onUnhandledRequest: "error"`, a baseUrl that left its trailing slash in
+    // `onUnhandledFrame: "error"`, a baseUrl that left its trailing slash in
     // place would hit `…test//api/v3/…` and fail to match — so this succeeding
     // proves `decodeConfig`'s normalization is wired into the request.
     server.use(http.get(statusUrl, () => HttpResponse.json(systemStatusFixture)))

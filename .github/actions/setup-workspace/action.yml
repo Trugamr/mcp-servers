@@ -15,10 +15,10 @@ runs:
   steps:
     - name: Setup pnpm
       uses: pnpm/action-setup@v6
-      # no version input — read from the "packageManager" field (pnpm@10.10.0)
+      # no version input — read from the "packageManager" field (pnpm@12.29.0)
 
     - name: Setup Node
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc # single source of truth for the Node version
         cache: pnpm # caches the pnpm store, keyed on pnpm-lock.yaml

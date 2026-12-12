@@ -24,7 +24,7 @@ describe("Radarr service — language", () => {
   })
 
   it("gets a language by id, interpolating it into the path", async () => {
-    // Registered only for `/language/1`; onUnhandledRequest: "error" catches wrong paths.
+    // Registered only for `/language/1`; onUnhandledFrame: "error" catches wrong paths.
     server.use(http.get(`${url}/1`, () => HttpResponse.json({ id: 1, name: "English" })))
 
     const language = successOf(await runExit((radarr) => radarr.language.get(1)))

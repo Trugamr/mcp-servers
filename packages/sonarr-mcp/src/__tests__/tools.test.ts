@@ -27,7 +27,7 @@ const TestSonarr = Sonarr.layer({ baseUrl, apiKey })
 
 const server = setupServer()
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
@@ -37,7 +37,8 @@ const run = <A, E>(build: (sonarr: SonarrService) => Effect.Effect<A, E>) =>
 
 const makeSeries = (overrides: Partial<Series> = {}) => ({ ...seriesFixture, ...overrides })
 const makeEpisode = (overrides: Partial<Episode> = {}) => ({ ...episodeFixture, ...overrides })
-const ids = (r: { items: ReadonlyArray<{ id: number }> }) => r.items.map((item) => item.id).sort()
+const ids = (r: { items: ReadonlyArray<{ id: number }> }) =>
+  r.items.map((item) => item.id).toSorted()
 
 describe("get_system_status tool handler", () => {
   it("returns the decoded status on success", async () => {
@@ -122,10 +123,13 @@ describe("library tool handlers", () => {
   })
 })
 
-describe("list_series query surface", () => {
-  const mockSeries = (data: ReadonlyArray<unknown>) =>
-    server.use(http.get(apiUrl("/series"), () => HttpResponse.json(data)))
+const mockSeries = (data: ReadonlyArray<unknown>) =>
+  server.use(http.get(apiUrl("/series"), () => HttpResponse.json(data)))
 
+const byGenre = (genres: TextOperatorsValue) =>
+  Effect.runPromise(run((s) => listSeries(s, { filter: { genres } }))).then(ids)
+
+describe("list_series query surface", () => {
   // Three series exercising every filterable field; statistics/ratings only on #3.
   const library = [
     makeSeries({
@@ -249,9 +253,6 @@ describe("list_series query surface", () => {
 
   // Library genres: Alpha [Drama, Crime], Bravo [Comedy], Charlie [Drama].
   it("filters genres with set semantics (existential positives, universal negatives)", async () => {
-    const byGenre = (genres: TextOperatorsValue) =>
-      Effect.runPromise(run((s) => listSeries(s, { filter: { genres } }))).then(ids)
-
     expect(await byGenre({ contains: "drama" })).toEqual([1, 3])
     expect(await byGenre({ eq: "Comedy" })).toEqual([2])
     expect(await byGenre({ in: ["Crime", "Comedy"] })).toEqual([1, 2])
@@ -311,10 +312,10 @@ describe("list_series query surface", () => {
   })
 })
 
-describe("list_episodes query surface", () => {
-  const mockEpisodes = (data: ReadonlyArray<unknown>) =>
-    server.use(http.get(apiUrl("/episode"), () => HttpResponse.json(data)))
+const mockEpisodes = (data: ReadonlyArray<unknown>) =>
+  server.use(http.get(apiUrl("/episode"), () => HttpResponse.json(data)))
 
+describe("list_episodes query surface", () => {
   const episodes = [
     makeEpisode({
       id: 1,
